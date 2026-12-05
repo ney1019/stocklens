@@ -731,7 +731,7 @@ async def procesar_escaneo(
         ruta_frontal = await asyncio.to_thread(guardar_imagen, frontal_bytes, frontal_file.filename or "frontal.jpg")
         ruta_lateral = None
 
-    # 2. Análisis volumétrico con best.pt en hilo aparte
+    # 2. Análisis volumétrico con best.onnx en hilo aparte
     resultados_volumetricos = await asyncio.to_thread(procesar_fotos_volumetricas, frontal_bytes, lateral_bytes)
 
     # 3. Crear registro de escaneo en BD (Estado PENDIENTE)

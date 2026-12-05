@@ -1,26 +1,27 @@
 import os
 import io
+import gc
 import urllib.request
 from typing import Dict, Union, List, Optional, Tuple
 from ultralytics import YOLO
 from PIL import Image
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-BEST_MODEL_PATH = os.path.join(BASE_DIR, "best.pt")
+BEST_MODEL_PATH = os.path.join(BASE_DIR, "best.onnx")
 
 _model = None
 _current_model_path = None
 
 
 def get_model() -> YOLO:
-    """Carga exclusivamente el modelo entrenado best.pt."""
+    """Carga exclusivamente el modelo entrenado best.onnx."""
     global _model, _current_model_path
 
     if not os.path.exists(BEST_MODEL_PATH):
         raise FileNotFoundError(f"No se encontró el modelo entrenado en: {BEST_MODEL_PATH}")
 
     if _model is None or _current_model_path != BEST_MODEL_PATH:
-        _model = YOLO(BEST_MODEL_PATH)
+        _model = YOLO(BEST_MODEL_PATH, task="detect")
         _current_model_path = BEST_MODEL_PATH
 
     return _model
@@ -81,7 +82,7 @@ def _extraer_info_cajas(resultados, nombres_dict: dict) -> List[dict]:
 
 
 def detectar_cajas_por_clase(image_input: Union[str, bytes, Image.Image]) -> Dict[str, List[dict]]:
-    """Ejecuta una sola pasada de inferencia con best.pt optimizada para CPU a 640 px."""
+    """Ejecuta una sola pasada de inferencia con best.onnx optimizada para CPU a 640 px."""
     imagen = _cargar_imagen(image_input, max_dim=640)
     model = get_model()
 
@@ -182,31 +183,32 @@ def procesar_fotos_volumetricas(
     foto_frontal: Union[str, bytes, Image.Image],
     foto_lateral: Optional[Union[str, bytes, Image.Image]] = None
 ) -> Dict[str, dict]:
-    """Procesa foto_frontal y foto_lateral en lote (batch) con best.pt a 640 px."""
-    img_frontal = _cargar_imagen(foto_frontal, max_dim=640)
+    """Procesa foto_frontal y foto_lateral secuencialmente con best.onnx a 640 px."""
     model = get_model()
 
+    img_frontal = _cargar_imagen(foto_frontal, max_dim=640)
+    res_frontal = model.predict(
+        source=img_frontal,
+        imgsz=640,
+        conf=0.35,
+        verbose=False
+    )
+    nombres_frontal = res_frontal[0].names if res_frontal else model.names
+    cajas_frontal = _extraer_info_cajas(res_frontal, nombres_frontal)
+    del img_frontal, res_frontal
+
+    cajas_lateral: List[dict] = []
     if foto_lateral is not None:
         img_lateral = _cargar_imagen(foto_lateral, max_dim=640)
-        resultados = model.predict(
-            source=[img_frontal, img_lateral],
+        res_lateral = model.predict(
+            source=img_lateral,
             imgsz=640,
             conf=0.35,
             verbose=False
         )
-        res_frontal, res_lateral = resultados[0], resultados[1]
-        cajas_frontal = _extraer_info_cajas([res_frontal], res_frontal.names)
-        cajas_lateral = _extraer_info_cajas([res_lateral], res_lateral.names)
-    else:
-        resultados = model.predict(
-            source=[img_frontal],
-            imgsz=640,
-            conf=0.35,
-            verbose=False
-        )
-        res_frontal = resultados[0]
-        cajas_frontal = _extraer_info_cajas([res_frontal], res_frontal.names)
-        cajas_lateral = []
+        nombres_lateral = res_lateral[0].names if res_lateral else model.names
+        cajas_lateral = _extraer_info_cajas(res_lateral, nombres_lateral)
+        del img_lateral, res_lateral
 
     cajas_frontal_por_clase: Dict[str, List[dict]] = {}
     for c in cajas_frontal:
@@ -218,6 +220,7 @@ def procesar_fotos_volumetricas(
 
     todas_las_clases = set(cajas_frontal_por_clase.keys()) | set(cajas_lateral_por_clase.keys())
     if not todas_las_clases:
+        gc.collect()
         return {}
 
     todas_cajas_f = [b for b_list in cajas_frontal_por_clase.values() for b in b_list]
@@ -238,6 +241,7 @@ def procesar_fotos_volumetricas(
         dims["total_boxes_lateral"] = len(cajas_l)
         resultados_volumetricos[etiqueta] = dims
 
+    gc.collect()
     return resultados_volumetricos
 
 
