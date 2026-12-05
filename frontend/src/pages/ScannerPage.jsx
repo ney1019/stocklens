@@ -24,6 +24,7 @@ import {
   getProductos,
 } from '../api/api';
 import { useAuth } from '../context/AuthContext';
+import { optimizarImagenLocal } from '../utils/imageOptimizer';
 
 export const ScannerPage = () => {
   const { user } = useAuth();
@@ -84,28 +85,44 @@ export const ScannerPage = () => {
     cargarCatalogo();
   }, []);
 
-  // Manejo de archivo Frontal
-  const handleSelectFrontal = (file) => {
+  // Manejo de archivo Frontal (compresión local a máx 640px JPEG)
+  const handleSelectFrontal = async (file) => {
     setErrorCaptura(null);
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setErrorCaptura('El archivo frontal debe ser una imagen válida (.jpg, .png, etc.).');
       return;
     }
-    setFotoFrontal(file);
-    setPreviewFrontal(URL.createObjectURL(file));
+    try {
+      const archivoOptimizado = await optimizarImagenLocal(file, 640, 0.8);
+      setFotoFrontal(archivoOptimizado);
+      setPreviewFrontal((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(archivoOptimizado);
+      });
+    } catch (err) {
+      setErrorCaptura(err.message || 'No se pudo optimizar la foto frontal.');
+    }
   };
 
-  // Manejo de archivo Lateral
-  const handleSelectLateral = (file) => {
+  // Manejo de archivo Lateral (compresión local a máx 640px JPEG)
+  const handleSelectLateral = async (file) => {
     setErrorCaptura(null);
     if (!file) return;
     if (!file.type.startsWith('image/')) {
       setErrorCaptura('El archivo lateral debe ser una imagen válida (.jpg, .png, etc.).');
       return;
     }
-    setFotoLateral(file);
-    setPreviewLateral(URL.createObjectURL(file));
+    try {
+      const archivoOptimizado = await optimizarImagenLocal(file, 640, 0.8);
+      setFotoLateral(archivoOptimizado);
+      setPreviewLateral((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return URL.createObjectURL(archivoOptimizado);
+      });
+    } catch (err) {
+      setErrorCaptura(err.message || 'No se pudo optimizar la foto lateral.');
+    }
   };
 
   // Paso 1: Enviar ambas fotos al análisis volumétrico
@@ -379,14 +396,18 @@ export const ScannerPage = () => {
             accept="image/*"
             capture="environment"
             className="hidden"
-            onChange={(e) => handleSelectFrontal(e.target.files?.[0])}
+            onChange={async (e) => {
+              await handleSelectFrontal(e.target.files?.[0]);
+            }}
           />
           <input
             ref={fileFrontalRef}
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => handleSelectFrontal(e.target.files?.[0])}
+            onChange={async (e) => {
+              await handleSelectFrontal(e.target.files?.[0]);
+            }}
           />
 
           {/* Inputs ocultos para Cámara y Galería - Lateral */}
@@ -396,14 +417,18 @@ export const ScannerPage = () => {
             accept="image/*"
             capture="environment"
             className="hidden"
-            onChange={(e) => handleSelectLateral(e.target.files?.[0])}
+            onChange={async (e) => {
+              await handleSelectLateral(e.target.files?.[0]);
+            }}
           />
           <input
             ref={fileLateralRef}
             type="file"
             accept="image/*"
             className="hidden"
-            onChange={(e) => handleSelectLateral(e.target.files?.[0])}
+            onChange={async (e) => {
+              await handleSelectLateral(e.target.files?.[0]);
+            }}
           />
 
           {/* Grid de 2 zonas lado a lado */}

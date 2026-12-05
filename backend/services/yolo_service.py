@@ -26,7 +26,7 @@ def get_model() -> YOLO:
     return _model
 
 
-def _cargar_imagen(image_input: Union[str, bytes, Image.Image], max_dim: int = 1024) -> Image.Image:
+def _cargar_imagen(image_input: Union[str, bytes, Image.Image], max_dim: int = 640) -> Image.Image:
     """Convierte el input a PIL.Image en RGB y limita el tamaño máximo para cuidar CPU y RAM."""
     if isinstance(image_input, Image.Image):
         img = image_input
@@ -81,11 +81,11 @@ def _extraer_info_cajas(resultados, nombres_dict: dict) -> List[dict]:
 
 
 def detectar_cajas_por_clase(image_input: Union[str, bytes, Image.Image]) -> Dict[str, List[dict]]:
-    """Ejecuta una sola pasada de inferencia con best.pt optimizada para CPU."""
-    imagen = _cargar_imagen(image_input, max_dim=1024)
+    """Ejecuta una sola pasada de inferencia con best.pt optimizada para CPU a 640 px."""
+    imagen = _cargar_imagen(image_input, max_dim=640)
     model = get_model()
 
-    resultados = model(imagen, conf=0.12, iou=0.45, imgsz=640, verbose=False)
+    resultados = model.predict(source=imagen, imgsz=640, conf=0.35, verbose=False)
     nombres = resultados[0].names if resultados else model.names
     cajas = _extraer_info_cajas(resultados, nombres)
 
@@ -182,9 +182,39 @@ def procesar_fotos_volumetricas(
     foto_frontal: Union[str, bytes, Image.Image],
     foto_lateral: Optional[Union[str, bytes, Image.Image]] = None
 ) -> Dict[str, dict]:
-    """Procesa foto_frontal y foto_lateral con best.pt."""
-    cajas_frontal_por_clase = detectar_cajas_por_clase(foto_frontal)
-    cajas_lateral_por_clase = detectar_cajas_por_clase(foto_lateral) if foto_lateral is not None else {}
+    """Procesa foto_frontal y foto_lateral en lote (batch) con best.pt a 640 px."""
+    img_frontal = _cargar_imagen(foto_frontal, max_dim=640)
+    model = get_model()
+
+    if foto_lateral is not None:
+        img_lateral = _cargar_imagen(foto_lateral, max_dim=640)
+        resultados = model.predict(
+            source=[img_frontal, img_lateral],
+            imgsz=640,
+            conf=0.35,
+            verbose=False
+        )
+        res_frontal, res_lateral = resultados[0], resultados[1]
+        cajas_frontal = _extraer_info_cajas([res_frontal], res_frontal.names)
+        cajas_lateral = _extraer_info_cajas([res_lateral], res_lateral.names)
+    else:
+        resultados = model.predict(
+            source=[img_frontal],
+            imgsz=640,
+            conf=0.35,
+            verbose=False
+        )
+        res_frontal = resultados[0]
+        cajas_frontal = _extraer_info_cajas([res_frontal], res_frontal.names)
+        cajas_lateral = []
+
+    cajas_frontal_por_clase: Dict[str, List[dict]] = {}
+    for c in cajas_frontal:
+        cajas_frontal_por_clase.setdefault(c["etiqueta"], []).append(c)
+
+    cajas_lateral_por_clase: Dict[str, List[dict]] = {}
+    for c in cajas_lateral:
+        cajas_lateral_por_clase.setdefault(c["etiqueta"], []).append(c)
 
     todas_las_clases = set(cajas_frontal_por_clase.keys()) | set(cajas_lateral_por_clase.keys())
     if not todas_las_clases:

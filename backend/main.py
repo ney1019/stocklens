@@ -2,10 +2,11 @@ import os
 import io
 import re
 import uuid
+import asyncio
 import secrets
 import hashlib
 from datetime import datetime, date, time
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict
 import bcrypt
 from dotenv import load_dotenv
 from PIL import Image
@@ -28,7 +29,7 @@ from sqlalchemy.orm import Session
 
 import models
 from database import engine, get_db
-from services.yolo_service import procesar_fotos_volumetricas, detectar_productos
+from services.yolo_service import procesar_fotos_volumetricas
 
 # Cargar variables de entorno desde backend/.env
 load_dotenv()
@@ -73,11 +74,10 @@ app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
 # UTILIDADES DE GUARDADO Y CARGA DE IMÁGENES / ARCHIVOS
 # ==============================================================================
 
-def comprimir_imagen(file_bytes: bytes, max_dim: int = 1280, quality: int = 80) -> bytes:
+def comprimir_imagen(file_bytes: bytes, max_dim: int = 1024, quality: int = 78) -> bytes:
     """
     Redimensiona y comprime en memoria a JPEG antes de subir o procesar.
-    Reduce fotos pesadas de 5-15MB a ~120-250KB acelerando radicalmente la subida a Cloudinary
-    y la inferencia en CPU sin perder precisión volumétrica.
+    Reduce el peso de las fotos para acelerar la subida a Cloudinary y la inferencia en CPU.
     """
     if not file_bytes:
         return file_bytes
@@ -106,8 +106,7 @@ def guardar_imagen(file_bytes: bytes, filename: str) -> str:
     api_key = os.getenv("CLOUDINARY_API_KEY")
     api_secret = os.getenv("CLOUDINARY_API_SECRET")
 
-    # Optimizar tamaño y compresión de imagen antes de subir o guardar
-    bytes_optimizados = comprimir_imagen(file_bytes, max_dim=1280, quality=80)
+    bytes_optimizados = comprimir_imagen(file_bytes, max_dim=1024, quality=78)
 
     if HAS_CLOUDINARY and cloud_name and api_key and api_secret:
         try:
@@ -115,11 +114,13 @@ def guardar_imagen(file_bytes: bytes, filename: str) -> str:
                 cloud_name=cloud_name,
                 api_key=api_key,
                 api_secret=api_secret,
-                secure=True
+                secure=True,
+                timeout=20
             )
             upload_result = cloudinary.uploader.upload(
                 bytes_optimizados,
-                folder="stocklens/escaneos"
+                folder="stocklens/escaneos",
+                timeout=20
             )
             secure_url = upload_result.get("secure_url") or upload_result.get("url")
             if secure_url:
@@ -189,7 +190,6 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 # ESQUEMAS PYDANTIC
 # ==============================================================================
 
-# --- Autenticación y Usuarios ---
 class LoginRequest(BaseModel):
     email: str
     password: str
@@ -227,7 +227,6 @@ class UsuarioResponse(BaseModel):
     rol_nombre: str
     creado_en: Optional[datetime] = None
 
-# --- Categorías y Catálogo ---
 class CategoriaResponse(BaseModel):
     id: int
     nombre: str
@@ -260,7 +259,6 @@ class ProductoResponse(BaseModel):
     etiqueta_yolo: str
     creado_en: Optional[datetime] = None
 
-# --- Escaneos y Validación Volumétrica Human-in-the-Loop ---
 class ItemConfirmacion(BaseModel):
     producto_id: int
     ancho: Optional[int] = 1
@@ -287,7 +285,6 @@ class DetalleEscaneoItemResponse(BaseModel):
     stock_actual: Optional[int] = None
     stock_resultante_estimado: Optional[int] = None
 
-# --- Salidas / Despachos por Boleta o Factura PDF ---
 class ItemSalida(BaseModel):
     producto_id: int
     cantidad_paquetes: int
@@ -679,7 +676,6 @@ def eliminar_producto(id: int, db: Session = Depends(get_db)):
 # ENDPOINTS DE ESCANEO VOLUMÉTRICO CON YOLO (FRONTAL + LATERAL)
 # ==============================================================================
 
-# Mapeo de etiquetas del modelo YOLO (best.pt / COCO) hacia etiqueta_yolo en la tabla productos
 YOLO_TAG_MAP = {
     "coca_cola_3lt": "pack_cocacola_3l",
     "coca_cola_1lt_cero": "pack_cocacola_500ml",
@@ -693,6 +689,7 @@ YOLO_TAG_MAP = {
     "san_luis_sport_1lt": "pack_sanluis_625ml",
     "bottle": "bottle",
 }
+
 
 @app.post("/api/escanear", summary="Escaneo volumétrico de paquetes con YOLO (Frontal + Lateral)")
 @app.post("/api/scan", summary="Alias de escaneo volumétrico")
@@ -716,20 +713,26 @@ async def procesar_escaneo(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="El archivo de la foto frontal está vacío o no es válido."
         )
-    frontal_bytes = comprimir_imagen(frontal_bytes, max_dim=1280, quality=80)
+    frontal_bytes = comprimir_imagen(frontal_bytes, max_dim=1024, quality=78)
 
     lateral_bytes: Optional[bytes] = None
     if foto_lateral:
         bytes_lat = await foto_lateral.read()
         if bytes_lat and len(bytes_lat) > 0:
-            lateral_bytes = comprimir_imagen(bytes_lat, max_dim=1280, quality=80)
+            lateral_bytes = comprimir_imagen(bytes_lat, max_dim=1024, quality=78)
 
-    # 1. Guardar imágenes (Cloudinary o carpeta local uploads/)
-    ruta_frontal = guardar_imagen(frontal_bytes, frontal_file.filename or "frontal.jpg")
-    ruta_lateral = guardar_imagen(lateral_bytes, foto_lateral.filename or "lateral.jpg") if lateral_bytes else None
+    # 1. Guardar imágenes en paralelo (Cloudinary o fallback local /uploads/)
+    if lateral_bytes:
+        ruta_frontal, ruta_lateral = await asyncio.gather(
+            asyncio.to_thread(guardar_imagen, frontal_bytes, frontal_file.filename or "frontal.jpg"),
+            asyncio.to_thread(guardar_imagen, lateral_bytes, foto_lateral.filename or "lateral.jpg")
+        )
+    else:
+        ruta_frontal = await asyncio.to_thread(guardar_imagen, frontal_bytes, frontal_file.filename or "frontal.jpg")
+        ruta_lateral = None
 
-    # 2. Análisis volumétrico con YOLO
-    resultados_volumetricos = procesar_fotos_volumetricas(frontal_bytes, lateral_bytes)
+    # 2. Análisis volumétrico con best.pt en hilo aparte
+    resultados_volumetricos = await asyncio.to_thread(procesar_fotos_volumetricas, frontal_bytes, lateral_bytes)
 
     # 3. Crear registro de escaneo en BD (Estado PENDIENTE)
     nuevo_escaneo = models.Escaneo(
@@ -744,16 +747,12 @@ async def procesar_escaneo(
     detalles_respuesta = []
 
     for etiqueta, dims in resultados_volumetricos.items():
-        # 1. Coincidencia directa
         producto = db.query(models.Producto).filter(models.Producto.etiqueta_yolo == etiqueta).first()
-        # 2. Mapeo por alias de best.pt
         if not producto and etiqueta in YOLO_TAG_MAP:
             producto = db.query(models.Producto).filter(models.Producto.etiqueta_yolo == YOLO_TAG_MAP[etiqueta]).first()
-        # 3. Coincidencia por palabra clave del nombre
         if not producto:
             token = etiqueta.split("_")[0].lower()
             producto = db.query(models.Producto).filter(models.Producto.nombre.ilike(f"%{token}%")).first()
-        # 4. Fallback a producto genérico
         if not producto:
             producto = db.query(models.Producto).filter(models.Producto.etiqueta_yolo == "bottle").first() or db.query(models.Producto).first()
 
@@ -763,7 +762,6 @@ async def procesar_escaneo(
             alto = dims["alto"]
             cantidad_paquetes = dims["cantidad_detectada"]
 
-            # Guardar en detalle_escaneo
             detalle_db = models.DetalleEscaneo(
                 escaneo_id=nuevo_escaneo.id,
                 producto_id=producto.id,
@@ -828,9 +826,7 @@ def confirmar_escaneo(
             detail=f"Este escaneo ya fue procesado anteriormente (Estado actual: {escaneo.estado})."
         )
 
-    # Limpiar detalles previos asociados al escaneo
     db.query(models.DetalleEscaneo).filter(models.DetalleEscaneo.escaneo_id == escaneo_id).delete()
-
     resumen_actualizacion = []
 
     for item in payload.items:
@@ -856,8 +852,6 @@ def confirmar_escaneo(
             continue
 
         stock_anterior = producto.stock_actual
-
-        # REGLA DE NEGOCIO MAYORISTA: 1 paquete = +1 en stock_actual directamente
         producto.stock_actual += paquetes
 
         nuevo_detalle = models.DetalleEscaneo(
@@ -1090,26 +1084,21 @@ def coincide_producto(linea: str, prod_nombre: str, prod_sku: Optional[str]) -> 
 
 def extraer_cantidad_linea(linea: str, sku: Optional[str] = None) -> int:
     """Extrae la cantidad numérica asociada en la misma línea de un producto."""
-    # 1. Cantidad con unidad explícita (NIU, PAQ, CAJA, UND, BOT, etc.)
     m_unit = re.search(r'(\d+)\s*(?:NIU|PAQ|PQTE|PAQUETE|CAJA|UND|UNID|PZA|BOT|LATA)', linea, re.IGNORECASE)
     if m_unit:
         return max(1, int(m_unit.group(1)))
 
-    # 2. Cantidad con prefijo CANT / CANTIDAD
     m_cant = re.search(r'(?:CANT|CANTIDAD)[:\s]+(\d+)', linea, re.IGNORECASE)
     if m_cant:
         return max(1, int(m_cant.group(1)))
 
-    # 3. Remover el SKU de la línea para no tomar números del código
     linea_limpia = linea
     if sku and sku.strip():
         linea_limpia = linea_limpia.replace(sku.strip(), ' ')
 
-    # 4. Remover precios y decimales
     linea_sin_precios = re.sub(r'[S$]/?\s*\d+(?:\.\d+)?', ' ', linea_limpia)
     linea_sin_decimales = re.sub(r'\b\d+\.\d+\b', ' ', linea_sin_precios)
 
-    # 5. Buscar enteros restantes
     enteros = re.findall(r'\b\d+\b', linea_sin_decimales)
     if enteros:
         for ent in enteros:
@@ -1126,13 +1115,6 @@ async def procesar_pdf_salida(
     usuario_id: int = Form(...),
     db: Session = Depends(get_db)
 ):
-    """
-    Recibe un PDF de boleta o factura:
-    1. Extrae el texto con pypdf.
-    2. Detecta tipo_documento (BOLETA/FACTURA/GUIA) y numero_documento (ej. B001-..., F001-...).
-    3. Busca coincidencias con la tabla productos y extrae las cantidades en la misma línea.
-    4. Devuelve vista previa JSON sin alterar el inventario todavía.
-    """
     if not archivo.filename or not archivo.filename.lower().endswith(".pdf"):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1146,7 +1128,6 @@ async def procesar_pdf_salida(
             detail="El archivo PDF está vacío."
         )
 
-    # Guardar archivo PDF en uploads/
     extension = archivo.filename.split(".")[-1] if "." in archivo.filename else "pdf"
     nombre_archivo = f"salida_{uuid.uuid4()}.{extension}"
     ruta_guardado = os.path.join(UPLOADS_DIR, nombre_archivo)
@@ -1154,7 +1135,6 @@ async def procesar_pdf_salida(
         f.write(pdf_bytes)
     archivo_path = f"/uploads/{nombre_archivo}"
 
-    # Extraer texto usando pypdf
     try:
         reader = PdfReader(io.BytesIO(pdf_bytes))
         full_text = ""
@@ -1168,7 +1148,6 @@ async def procesar_pdf_salida(
             detail=f"Error al leer el archivo PDF: {str(e)}"
         )
 
-    # Detectar número de documento y tipo de documento
     doc_match = re.search(r'\b([BFTE][0-9A-Za-z]{3}-\d+)\b', full_text, re.IGNORECASE)
     if doc_match:
         numero_documento = doc_match.group(1).upper()
@@ -1184,7 +1163,6 @@ async def procesar_pdf_salida(
     else:
         tipo_documento = "BOLETA"
 
-    # Buscar coincidencias de productos registrados
     productos = db.query(models.Producto).all()
     lineas = [l.strip() for l in full_text.splitlines() if l.strip()]
 
@@ -1216,10 +1194,6 @@ async def procesar_pdf_salida(
 
 @app.post("/api/salidas/confirmar", summary="Confirmar salida y descontar paquetes del stock")
 def confirmar_salida(payload: ConfirmacionSalidaRequest, db: Session = Depends(get_db)):
-    """
-    Registra la salida en estado CONFIRMADO, guarda detalle_salida y
-    resta cantidad_paquetes del stock_actual validando que no quede en negativo.
-    """
     if not payload.items:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -1233,7 +1207,6 @@ def confirmar_salida(payload: ConfirmacionSalidaRequest, db: Session = Depends(g
             detail=f"El usuario con ID {payload.usuario_id} no existe."
         )
 
-    # 1. Validar primero que haya stock suficiente para TODOS los items antes de descontar
     for item in payload.items:
         if item.cantidad_paquetes <= 0:
             continue
@@ -1269,8 +1242,6 @@ def confirmar_salida(payload: ConfirmacionSalidaRequest, db: Session = Depends(g
             continue
         prod = db.query(models.Producto).filter(models.Producto.id == item.producto_id).first()
         stock_ant = prod.stock_actual
-
-        # Descontar stock directamente en paquetes
         prod.stock_actual -= item.cantidad_paquetes
 
         detalle = models.DetalleSalida(
@@ -1376,10 +1347,8 @@ def obtener_dashboard_stats(db: Session = Depends(get_db)):
     productos = db.query(models.Producto).all()
     categorias = db.query(models.Categoria).all()
 
-    # 1. Total de paquetes en almacén (stock_actual ya está en paquetes)
     total_paquetes = sum((p.stock_actual or 0) for p in productos)
 
-    # 2. Escaneos confirmados hoy
     hoy_inicio = datetime.combine(date.today(), time.min)
     hoy_fin = datetime.combine(date.today(), time.max)
     escaneos_confirmados_hoy = db.query(models.Escaneo).filter(
@@ -1388,20 +1357,17 @@ def obtener_dashboard_stats(db: Session = Depends(get_db)):
         models.Escaneo.fecha <= hoy_fin
     ).count()
 
-    # 3. Salidas confirmadas hoy
     salidas_confirmadas_hoy = db.query(models.Salida).filter(
         models.Salida.estado == "CONFIRMADO",
         models.Salida.fecha >= hoy_inicio,
         models.Salida.fecha <= hoy_fin
     ).count()
 
-    # 4. Lista de productos con bajo stock (< 10 paquetes)
     productos_bajo_stock = [
         format_producto(p) for p in productos if (p.stock_actual or 0) < 10
     ]
     productos_bajo_stock.sort(key=lambda x: x["stock_actual"])
 
-    # 5. Stock agrupado por categoría (en paquetes)
     stock_por_categoria = []
     for c in categorias:
         prods_cat = [p for p in productos if p.categoria_id == c.id]
