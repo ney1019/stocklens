@@ -6,7 +6,7 @@ import asyncio
 import secrets
 import hashlib
 from datetime import datetime, date, time
-from typing import List, Optional, Dict
+from typing import Any, List, Optional, Dict
 import bcrypt
 from dotenv import load_dotenv
 from PIL import Image
@@ -1131,6 +1131,172 @@ def extraer_cantidad_linea(linea: str, sku: Optional[str] = None) -> int:
     return 1
 
 
+# --- Parser por SKU (guías de remisión, facturas y boletas con columna SKU) ---
+
+UNIDADES_MEDIDA_PDF = r'(?:NIU|PAQ|PQTE|PAQUETES?|CAJAS?|UND|UNID|UNIDADES?|PZA|BOT|LATAS?|BULTOS?)'
+
+# Línea que marca el fin de la tabla de ítems (evita leer "Total ... 33 paquetes").
+REGEX_FIN_TABLA = re.compile(
+    r'^\s*(?:TOTAL|SUB\s*TOTAL|OP\.?\s*GRAVADA|IGV|SON\s*:|IMPORTE\s+TOTAL|CONFORMIDAD|OBSERVACIONES)',
+    re.IGNORECASE
+)
+
+
+def normalizar_sku(valor: Optional[str]) -> str:
+    """'SL-MAN1500-', 'sl-man-1500 ' y 'SL-MAN-1500' -> 'SLMAN1500'."""
+    return re.sub(r'[^A-Z0-9]', '', (valor or '').upper())
+
+
+def _candidatos_cantidad(texto: str, nombre_producto: str) -> List[int]:
+    """Enteros sueltos de un tramo de la tabla, sin medidas, packs, precios ni la descripción."""
+    limpio = texto
+    if nombre_producto:
+        limpio = re.sub(re.escape(nombre_producto.strip()), ' ', limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r'\(?\s*pack\s*x\s*\d+\s*\)?', ' ', limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r'\bx\s*\d+\b', ' ', limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r'\d+(?:[.,]\d+)?\s*(?:ml|l|lt|lts|litros?|cc|oz|g|gr|kg)\b', ' ', limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r'S/\.?\s*\d+(?:[.,]\d+)?', ' ', limpio, flags=re.IGNORECASE)
+    limpio = re.sub(r'\d+[.,]\d+', ' ', limpio)
+    enteros = re.findall(r'(?<![\w.,/-])\d+(?![\w.,/-])', limpio)
+    return [int(e) for e in enteros if 0 < int(e) < 10000]
+
+
+def parsear_items_por_sku(full_text: str, productos: list) -> List[dict]:
+    """
+    Detecta ítems de la tabla usando EXCLUSIVAMENTE coincidencia exacta de SKU normalizado.
+    Cada aparición de SKU genera como máximo 1 producto. Soporta:
+      - celdas en líneas separadas (SKU / descripción / unidad / cantidad / nº de ítem siguiente),
+      - filas juntadas por pypdf (varios SKU seguidos y luego sus cantidades en orden),
+      - SKU partido en dos tokens ('SL-MAN-' '1500') o con guiones sobrantes.
+    Devuelve [] si el documento no contiene ningún SKU del catálogo.
+    """
+    indice_sku: Dict[str, Any] = {}
+    for p in productos:
+        clave = normalizar_sku(p.sku)
+        if len(clave) >= 3 and clave not in indice_sku:
+            indice_sku[clave] = p
+
+    if not indice_sku:
+        return []
+
+    # Tokens (nº de línea, texto) hasta el fin de la tabla
+    tokens: List[tuple] = []
+    for n_linea, linea in enumerate(full_text.splitlines()):
+        for tok in linea.split():
+            tokens.append((n_linea, tok))
+
+    # Localizar SKUs (prefiere el match más largo: 2 tokens unidos, luego 1)
+    apariciones = []  # (indice_inicio, indice_fin_exclusivo, producto)
+    i = 0
+    while i < len(tokens):
+        encontrado = None
+        if i + 1 < len(tokens):
+            unido = normalizar_sku(tokens[i][1] + tokens[i + 1][1])
+            if unido in indice_sku and normalizar_sku(tokens[i][1]) not in indice_sku:
+                encontrado = (i, i + 2, indice_sku[unido])
+        if not encontrado:
+            clave = normalizar_sku(tokens[i][1])
+            if clave in indice_sku:
+                encontrado = (i, i + 1, indice_sku[clave])
+        if encontrado:
+            apariciones.append(encontrado)
+            i = encontrado[1]
+        else:
+            i += 1
+
+    if not apariciones:
+        return []
+
+    # Fin de la tabla: primera línea "TOTAL..." posterior al primer SKU
+    lineas = full_text.splitlines()
+    primera_linea_sku = tokens[apariciones[0][0]][0]
+    fin_tabla_linea = len(lineas)
+    for n in range(primera_linea_sku, len(lineas)):
+        if REGEX_FIN_TABLA.match(lineas[n]):
+            fin_tabla_linea = n
+            break
+    apariciones = [a for a in apariciones if tokens[a[0]][0] < fin_tabla_linea]
+    fin_tokens = next((k for k, t in enumerate(tokens) if t[0] >= fin_tabla_linea), len(tokens))
+
+    # ¿Hay columna ÍTEM? (el token justo antes del primer SKU es "1")
+    ini0 = apariciones[0][0]
+    tiene_columna_item = ini0 > 0 and tokens[ini0 - 1][1].strip() == '1'
+
+    # Cantidad pegada antes del SKU en la misma línea ("5 NIU CC-3000 ..."): se reclama para ese SKU
+    cantidad_previa: Dict[int, int] = {}
+    tokens_reclamados = set()
+    for idx, (ini, _fin, _p) in enumerate(apariciones):
+        if ini >= 2 and tokens[ini - 1][0] == tokens[ini][0] == tokens[ini - 2][0]:
+            if re.fullmatch(UNIDADES_MEDIDA_PDF, tokens[ini - 1][1], re.IGNORECASE) and tokens[ini - 2][1].isdigit():
+                cantidad_previa[idx] = int(tokens[ini - 2][1])
+                tokens_reclamados.update({ini - 1, ini - 2})
+
+    cantidades: Dict[int, int] = {}
+    pendientes: List[int] = []
+    for idx, (ini, fin, prod) in enumerate(apariciones):
+        if idx in cantidad_previa:
+            cantidades[idx] = cantidad_previa[idx]
+            continue
+
+        pendientes.append(idx)
+        limite = apariciones[idx + 1][0] if idx + 1 < len(apariciones) else fin_tokens
+        tramo = ' '.join(t[1] for k, t in enumerate(tokens[fin:limite], start=fin) if k not in tokens_reclamados)
+
+        # Los nombres de TODOS los productos pendientes pueden estar en el tramo (filas juntadas)
+        candidatos_txt = tramo
+        for pidx in pendientes:
+            nombre = apariciones[pidx][2].nombre or ''
+            if nombre.strip():
+                candidatos_txt = re.sub(re.escape(nombre.strip()), ' ', candidatos_txt, flags=re.IGNORECASE)
+        candidatos = _candidatos_cantidad(candidatos_txt, '')
+
+        # Quitar el nº de ítem de la fila siguiente que queda al final del tramo
+        if tiene_columna_item and idx + 1 < len(apariciones) and candidatos and candidatos[-1] == idx + 2:
+            candidatos.pop()
+
+        for pidx, cant in zip(list(pendientes), candidatos):
+            cantidades[pidx] = cant
+            pendientes.remove(pidx)
+
+    items: Dict[int, dict] = {}
+    for idx, (_ini, _fin, prod) in enumerate(apariciones):
+        cant = cantidades.get(idx, 1)
+        if prod.id in items:
+            items[prod.id]["cantidad_paquetes"] += cant
+        else:
+            items[prod.id] = {
+                "producto_id": prod.id,
+                "nombre": prod.nombre,
+                "sku": prod.sku,
+                "stock_actual": prod.stock_actual,
+                "cantidad_paquetes": cant
+            }
+    return list(items.values())
+
+
+def mejor_producto_por_nombre(linea: str, productos: list):
+    """Respaldo sin SKU: devuelve UN solo producto (el más específico) o None si es ambiguo."""
+    linea_lower = linea.lower()
+    puntajes = []
+    for prod in productos:
+        if not coincide_producto(linea, prod.nombre, prod.sku):
+            continue
+        nombre = prod.nombre.strip().lower()
+        if nombre and nombre in linea_lower:
+            puntaje = 1000 + len(nombre)
+        else:
+            keywords = [w for w in re.findall(r'\b[a-záéíóúñ0-9]+\b', nombre)
+                        if w not in STOPWORDS_PRODUCTOS and len(w) > 2]
+            puntaje = sum(len(kw) for kw in keywords if kw in linea_lower)
+        puntajes.append((puntaje, prod))
+    if not puntajes:
+        return None
+    puntajes.sort(key=lambda x: x[0], reverse=True)
+    if len(puntajes) > 1 and puntajes[0][0] == puntajes[1][0]:
+        return None
+    return puntajes[0][1]
+
+
 @app.post("/api/salidas/procesar-pdf", summary="Extraer productos y cantidades de boleta/factura PDF sin descontar stock")
 async def procesar_pdf_salida(
     archivo: UploadFile = File(..., description="Archivo PDF de la boleta o factura"),
@@ -1188,28 +1354,34 @@ async def procesar_pdf_salida(
     productos = db.query(models.Producto).all()
     lineas = [l.strip() for l in full_text.splitlines() if l.strip()]
 
-    items_detectados: Dict[int, dict] = {}
+    # 1) Prioridad absoluta: coincidencia exacta por SKU
+    items_lista = parsear_items_por_sku(full_text, productos)
 
-    for linea in lineas:
-        for prod in productos:
-            if coincide_producto(linea, prod.nombre, prod.sku):
-                cant = extraer_cantidad_linea(linea, prod.sku)
-                if prod.id in items_detectados:
-                    items_detectados[prod.id]["cantidad_paquetes"] += cant
-                else:
-                    items_detectados[prod.id] = {
-                        "producto_id": prod.id,
-                        "nombre": prod.nombre,
-                        "sku": prod.sku,
-                        "stock_actual": prod.stock_actual,
-                        "cantidad_paquetes": cant
-                    }
+    # 2) Respaldo solo si el documento no trae ningún SKU del catálogo: 1 producto máximo por línea
+    if not items_lista:
+        items_detectados: Dict[int, dict] = {}
+        for linea in lineas:
+            prod = mejor_producto_por_nombre(linea, productos)
+            if not prod:
+                continue
+            cant = extraer_cantidad_linea(linea, prod.sku)
+            if prod.id in items_detectados:
+                items_detectados[prod.id]["cantidad_paquetes"] += cant
+            else:
+                items_detectados[prod.id] = {
+                    "producto_id": prod.id,
+                    "nombre": prod.nombre,
+                    "sku": prod.sku,
+                    "stock_actual": prod.stock_actual,
+                    "cantidad_paquetes": cant
+                }
+        items_lista = list(items_detectados.values())
 
     return {
         "numero_documento": numero_documento,
         "tipo_documento": tipo_documento,
         "archivo_path": archivo_path,
-        "items": list(items_detectados.values()),
+        "items": items_lista,
         "lineas_leidas": len(lineas)
     }
 
