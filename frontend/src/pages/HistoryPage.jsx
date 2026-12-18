@@ -1,7 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   ClipboardList,
-  Filter,
   Eye,
   Calendar,
   User,
@@ -13,10 +12,11 @@ import {
   Search,
   Check,
   X,
-  Layers,
-  Image as ImageIcon,
 } from 'lucide-react';
-import { getEscaneos, confirmarEscaneo, cancelarEscaneo } from '../api/api';
+import { confirmarEscaneo, cancelarEscaneo } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
+import { CardGridSkeleton, StatusBadge } from '../components/ui';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
@@ -57,10 +57,11 @@ const SafeImage = ({ src, alt, className }) => {
 };
 
 export const HistoryPage = () => {
-  const [escaneos, setEscaneos] = useState([]);
+  const [escaneos, setEscaneos] = useState(() => getCached(QK.escaneos) || []);
   const [filtroEstado, setFiltroEstado] = useState('TODOS');
   const [busqueda, setBusqueda] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => getCached(QK.escaneos) === undefined);
+  const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState(null);
   const [mensajeExito, setMensajeExito] = useState(null);
 
@@ -71,16 +72,17 @@ export const HistoryPage = () => {
   const [escaneoModal, setEscaneoModal] = useState(null);
   const [tabFotoModal, setTabFotoModal] = useState('frontal'); // 'frontal' | 'lateral'
 
-  const cargarHistorial = async () => {
+  const cargarHistorial = async ({ force = false } = {}) => {
     try {
-      setLoading(true);
+      if (force) setRefrescando(true);
       setError(null);
-      const data = await getEscaneos();
+      const data = await queries.escaneos({ force });
       setEscaneos(data || []);
     } catch (err) {
       setError(err.message || 'Error al cargar el historial de recepciones.');
     } finally {
       setLoading(false);
+      setRefrescando(false);
     }
   };
 
@@ -172,13 +174,13 @@ export const HistoryPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#1E40AF] uppercase tracking-wider mb-1">
-            <ClipboardList className="w-4 h-4 text-[#0284C7]" />
+            <ClipboardList className="w-4 h-4 text-[#2563EB]" />
             Control de Inventario • Registro de Ingresos
           </div>
-          <h1 className="text-2xl font-bold text-slate-900 tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Historial de Recepciones y Escaneos
           </h1>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -188,10 +190,10 @@ export const HistoryPage = () => {
 
         <button
           type="button"
-          onClick={cargarHistorial}
+          onClick={() => cargarHistorial({ force: true })}
           className="min-h-[40px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-slate-200 rounded-xl text-xs font-semibold text-slate-800 flex items-center gap-2 transition-colors cursor-pointer self-start sm:self-center"
         >
-          <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${refrescando ? 'animate-spin' : ''}`} />
           Refrescar Historial
         </button>
       </div>
@@ -211,7 +213,7 @@ export const HistoryPage = () => {
       )}
 
       {/* Barra de Filtros y Búsqueda */}
-      <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs flex flex-col md:flex-row gap-3 items-center justify-between">
+      <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card flex flex-col md:flex-row gap-3 items-center justify-between">
         <div className="relative w-full md:w-80">
           <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
@@ -219,7 +221,7 @@ export const HistoryPage = () => {
             value={busqueda}
             onChange={(e) => setBusqueda(e.target.value)}
             placeholder="Buscar por ID, almacenero o producto..."
-            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+            className="w-full pl-10 pr-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
           />
         </div>
 
@@ -250,11 +252,9 @@ export const HistoryPage = () => {
 
       {/* Lista / Grid de Escaneos */}
       {loading ? (
-        <div className="p-12 text-center text-xs font-mono text-slate-500 bg-white rounded-2xl border border-slate-200">
-          Cargando registro de recepciones...
-        </div>
+        <CardGridSkeleton items={6} />
       ) : escaneosFiltrados.length === 0 ? (
-        <div className="p-12 text-center text-sm text-slate-500 bg-white rounded-2xl border border-slate-200">
+        <div className="p-12 text-center text-sm text-slate-500 bg-white rounded-2xl border border-[#E2E8F0]">
           No se encontraron recepciones con los criterios seleccionados.
         </div>
       ) : (
@@ -300,17 +300,7 @@ export const HistoryPage = () => {
                     </div>
 
                     <div className="absolute top-3 right-3">
-                      <span
-                        className={`px-2.5 py-1 rounded-md text-[11px] font-mono font-bold shadow-xs ${
-                          esc.estado === 'CONFIRMADO'
-                            ? 'bg-[#16A34A] text-white'
-                            : esc.estado === 'PENDIENTE'
-                            ? 'bg-amber-500 text-white'
-                            : 'bg-red-600 text-white'
-                        }`}
-                      >
-                        {esc.estado}
-                      </span>
+                      <StatusBadge estado={esc.estado} solid />
                     </div>
 
                     <div className="absolute bottom-2 right-2 opacity-0 group-hover:opacity-100 transition-opacity bg-black/70 text-white p-1.5 rounded-lg text-xs font-mono flex items-center gap-1">
@@ -332,7 +322,7 @@ export const HistoryPage = () => {
                           : 'N/A'}
                       </span>
                       <span className="flex items-center gap-1 font-semibold text-slate-800">
-                        <User className="w-3.5 h-3.5 text-[#0284C7]" />
+                        <User className="w-3.5 h-3.5 text-[#2563EB]" />
                         {esc.usuario_nombre || 'Almacenero'}
                       </span>
                     </div>
@@ -355,7 +345,7 @@ export const HistoryPage = () => {
                           <span className="truncate pr-2 font-medium">
                             • {d.producto_nombre || d.nombre}
                           </span>
-                          <span className="font-mono text-[#0284C7] shrink-0 font-bold text-xs">
+                          <span className="font-mono text-[#2563EB] shrink-0 font-bold text-xs">
                             {d.cantidad_paquetes || d.cantidad_detectada} paq.
                           </span>
                         </div>
@@ -435,8 +425,8 @@ export const HistoryPage = () => {
           MODAL DE DETALLE COMPLETO (DOBLE FOTO: FRONTAL Y LATERAL)
           ========================================================================= */}
       {escaneoModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-3xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-3xl w-full p-6 shadow-2xl border border-slate-200 space-y-5 max-h-[90vh] overflow-y-auto">
             {/* Cabecera del Modal */}
             <div className="flex items-center justify-between border-b border-slate-200 pb-3">
               <div>
@@ -445,17 +435,7 @@ export const HistoryPage = () => {
                     <ClipboardList className="w-5 h-5 text-[#1E40AF]" />
                     Inspección de Recepción #{escaneoModal.id}
                   </h3>
-                  <span
-                    className={`px-2.5 py-0.5 rounded text-[11px] font-mono font-bold ${
-                      escaneoModal.estado === 'CONFIRMADO'
-                        ? 'bg-green-100 text-[#16A34A]'
-                        : escaneoModal.estado === 'PENDIENTE'
-                        ? 'bg-amber-100 text-amber-700'
-                        : 'bg-red-100 text-red-600'
-                    }`}
-                  >
-                    {escaneoModal.estado}
-                  </span>
+                  <StatusBadge estado={escaneoModal.estado} />
                 </div>
                 <p className="text-xs font-mono text-slate-500">
                   Almacenero: {escaneoModal.usuario_nombre || 'Almacenero'} • Fecha:{' '}
@@ -491,7 +471,7 @@ export const HistoryPage = () => {
                   onClick={() => setTabFotoModal('lateral')}
                   className={`flex-1 py-2 px-3 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
                     tabFotoModal === 'lateral'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      ? 'bg-[#2563EB] text-white shadow-2xs'
                       : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                   }`}
                 >
@@ -525,7 +505,7 @@ export const HistoryPage = () => {
 
               <div className="rounded-xl border border-slate-200 overflow-hidden">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 font-mono uppercase">
+                  <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                     <tr>
                       <th className="py-2.5 px-3">Producto</th>
                       <th className="py-2.5 px-3 text-center">Dimensiones (Ancho × Fondo × Alto)</th>

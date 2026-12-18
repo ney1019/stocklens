@@ -1,5 +1,5 @@
-import React from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Suspense } from 'react';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   ScanLine,
@@ -13,85 +13,71 @@ import {
   Building2,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { prefetchPage } from '../routes/pageLoaders';
+import { PageSkeleton } from './ui';
+
+// Ítems de navegación (constante a nivel de módulo: no se recrea en cada render)
+const NAV_ITEMS = [
+  { to: '/dashboard', label: 'Dashboard', short: 'Inicio', icon: LayoutDashboard, adminOnly: true },
+  { to: '/escaner', label: 'Recepción Pallets', short: 'Recepción', icon: ScanLine, adminOnly: false },
+  { to: '/salidas', label: 'Salidas / Despachos', short: 'Salidas', icon: Truck, adminOnly: false },
+  { to: '/inventario', label: 'Inventario', short: 'Inventario', icon: Boxes, adminOnly: false },
+  { to: '/historial', label: 'Historial', short: 'Historial', icon: ClipboardList, adminOnly: false },
+  { to: '/usuarios', label: 'Usuarios', short: 'Usuarios', icon: Users, adminOnly: true },
+];
+
+const BrandMark = ({ size = 'md' }) => (
+  <div
+    className={`${
+      size === 'sm' ? 'w-8 h-8 rounded-lg' : 'w-9 h-9 rounded-xl'
+    } bg-gradient-to-br from-[#2563EB] to-[#1E40AF] flex items-center justify-center text-white shadow-sm shadow-blue-900/20 ring-1 ring-white/10`}
+  >
+    <ScanLine className={size === 'sm' ? 'w-4 h-4' : 'w-5 h-5'} />
+  </div>
+);
 
 export const Layout = () => {
   const { user, logoutUser, isAdmin } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleLogout = () => {
     logoutUser();
     navigate('/login');
   };
 
-  // Ítems de navegación filtrados por rol
-  const navItems = [
-    {
-      to: '/dashboard',
-      label: 'Dashboard',
-      icon: LayoutDashboard,
-      adminOnly: true,
-    },
-    {
-      to: '/escaner',
-      label: 'Recepción Pallets',
-      icon: ScanLine,
-      adminOnly: false,
-    },
-    {
-      to: '/salidas',
-      label: 'Salidas / Despachos',
-      icon: Truck,
-      adminOnly: false,
-    },
-    {
-      to: '/inventario',
-      label: 'Inventario',
-      icon: Boxes,
-      adminOnly: false,
-    },
-    {
-      to: '/historial',
-      label: 'Historial',
-      icon: ClipboardList,
-      adminOnly: false,
-    },
-    {
-      to: '/usuarios',
-      label: 'Usuarios',
-      icon: Users,
-      adminOnly: true,
-    },
-  ];
-
-  const visibleNavItems = navItems.filter((item) => !item.adminOnly || isAdmin);
+  const visibleNavItems = NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin);
+  const prefetchProps = (to) => ({
+    onMouseEnter: () => prefetchPage(to),
+    onFocus: () => prefetchPage(to),
+    onTouchStart: () => prefetchPage(to),
+  });
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] flex flex-col md:flex-row">
       {/* =========================================================================
-          BARRA LATERAL IZQUIERDA FIJA EN ESCRITORIO (240px)
+          BARRA LATERAL (ESCRITORIO / TABLET)
           ========================================================================= */}
-      <aside className="hidden md:flex md:w-[240px] md:flex-col md:fixed md:inset-y-0 z-40 bg-white border-r border-[#E2E8F0] shadow-xs">
-        {/* Encabezado y Logo */}
-        <div className="h-16 flex items-center px-5 border-b border-[#E2E8F0] gap-3">
-          <div className="w-9 h-9 rounded-lg bg-[#1E40AF] flex items-center justify-center text-white shadow-xs">
-            <ScanLine className="w-5 h-5" />
-          </div>
-          <div>
-            <h1 className="font-bold text-base text-[#0F172A] leading-tight tracking-tight flex items-center gap-1.5">
+      <aside className="hidden md:flex md:w-[248px] md:flex-col md:fixed md:inset-y-0 z-40 bg-[#0F172A] text-slate-300">
+        {/* Logo */}
+        <div className="h-16 flex items-center px-5 gap-3 border-b border-white/[0.06]">
+          <BrandMark />
+          <div className="min-w-0">
+            <h1 className="font-semibold text-[15px] text-white leading-tight tracking-tight flex items-center gap-1.5">
               StockLens
-              <span className="text-[10px] uppercase font-mono font-bold bg-[#0284C7]/10 text-[#0284C7] px-1.5 py-0.5 rounded">
+              <span className="text-[9px] uppercase font-semibold tracking-wider bg-[#2563EB]/20 text-blue-300 px-1.5 py-0.5 rounded">
                 Almacén
               </span>
             </h1>
-            <p className="text-[11px] text-[#64748B] font-medium flex items-center gap-1 truncate">
-              <Building2 className="w-3 h-3 text-[#DC2626]" /> Coca-Cola Perú
+            <p className="text-[11px] text-slate-400 flex items-center gap-1 truncate">
+              <Building2 className="w-3 h-3 text-slate-500" /> Coca-Cola Perú
             </p>
           </div>
         </div>
 
-        {/* Menú de Navegación */}
-        <nav className="flex-1 px-3 py-4 space-y-1.5 overflow-y-auto">
-          <div className="px-3 pb-2 text-[11px] font-semibold tracking-wider text-[#64748B] uppercase font-mono">
+        {/* Navegación */}
+        <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
+          <div className="px-3 pb-2 text-[10px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
             Operaciones
           </div>
 
@@ -101,36 +87,29 @@ export const Layout = () => {
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/dashboard' || item.to === '/'}
+                end={item.to === '/dashboard'}
+                {...prefetchProps(item.to)}
                 className={({ isActive }) =>
-                  `flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm font-medium transition-colors ${
+                  `group relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-[13px] font-medium ${
                     isActive
-                      ? 'bg-[#1E40AF] text-white shadow-xs'
-                      : 'text-[#64748B] hover:text-[#0F172A] hover:bg-slate-100'
+                      ? 'bg-white/[0.08] text-white'
+                      : 'text-slate-400 hover:text-white hover:bg-white/[0.04]'
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <div className="flex items-center gap-3">
-                      <Icon
-                        className={`w-4 h-4 ${
-                          isActive ? 'text-white' : 'text-[#64748B]'
-                        }`}
-                      />
-                      <span>{item.label}</span>
-                    </div>
-                    {item.badge && (
-                      <span
-                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold ${
-                          isActive
-                            ? 'bg-white/20 text-white'
-                            : 'bg-[#0284C7]/10 text-[#0284C7]'
-                        }`}
-                      >
-                        {item.badge}
-                      </span>
-                    )}
+                    <span
+                      className={`absolute left-0 top-1/2 -translate-y-1/2 h-5 w-[3px] rounded-r-full bg-[#3B82F6] transition-opacity ${
+                        isActive ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    <Icon
+                      className={`w-[18px] h-[18px] transition-colors ${
+                        isActive ? 'text-blue-400' : 'text-slate-500 group-hover:text-slate-300'
+                      }`}
+                    />
+                    <span>{item.label}</span>
                   </>
                 )}
               </NavLink>
@@ -138,37 +117,26 @@ export const Layout = () => {
           })}
         </nav>
 
-        {/* Tarjeta de Perfil y Botón de Salida */}
-        <div className="p-3 border-t border-[#E2E8F0] bg-slate-50/70">
-          <div className="flex items-center gap-3 p-2 bg-white rounded-lg border border-[#E2E8F0] shadow-2xs mb-2">
-            <div className="w-8 h-8 rounded-full bg-[#1E40AF]/10 text-[#1E40AF] flex items-center justify-center font-bold text-xs">
-              {isAdmin ? (
-                <Shield className="w-4 h-4 text-[#1E40AF]" />
-              ) : (
-                <UserCheck className="w-4 h-4 text-[#16A34A]" />
-              )}
+        {/* Perfil y salida */}
+        <div className="p-3 border-t border-white/[0.06]">
+          <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white/[0.04] ring-1 ring-white/[0.06] mb-2">
+            <div
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                isAdmin ? 'bg-blue-500/15 text-blue-300' : 'bg-emerald-500/15 text-emerald-300'
+              }`}
+            >
+              {isAdmin ? <Shield className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="text-xs font-semibold text-[#0F172A] truncate">
-                {user?.nombre || 'Usuario'}
-              </p>
-              <div className="flex items-center gap-1.5">
-                <span
-                  className={`inline-block w-1.5 h-1.5 rounded-full ${
-                    isAdmin ? 'bg-[#1E40AF]' : 'bg-[#16A34A]'
-                  }`}
-                />
-                <span className="text-[11px] font-medium text-[#64748B] truncate">
-                  {user?.rol_nombre || 'Almacenero'}
-                </span>
-              </div>
+              <p className="text-[13px] font-semibold text-white truncate">{user?.nombre || 'Usuario'}</p>
+              <p className="text-[11px] text-slate-400 truncate">{user?.rol_nombre || 'Almacenero'}</p>
             </div>
           </div>
 
           <button
             onClick={handleLogout}
             type="button"
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-[#DC2626] hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-200 cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 rounded-lg cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
             Cerrar sesión
@@ -177,62 +145,72 @@ export const Layout = () => {
       </aside>
 
       {/* =========================================================================
+          BARRA SUPERIOR (MÓVIL)
+          ========================================================================= */}
+      <header className="md:hidden sticky top-0 z-40 h-14 px-4 flex items-center justify-between bg-white/85 backdrop-blur-md border-b border-[#E2E8F0]">
+        <div className="flex items-center gap-2.5">
+          <BrandMark size="sm" />
+          <span className="font-semibold text-[15px] text-[#0F172A] tracking-tight">StockLens</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-[#64748B] max-w-[120px] truncate">{user?.nombre}</span>
+          <button
+            onClick={handleLogout}
+            type="button"
+            aria-label="Cerrar sesión"
+            className="w-9 h-9 rounded-lg flex items-center justify-center text-[#64748B] hover:text-[#DC2626] hover:bg-red-50 cursor-pointer"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        </div>
+      </header>
+
+      {/* =========================================================================
           CONTENEDOR PRINCIPAL
           ========================================================================= */}
-      <main className="flex-1 md:pl-[240px] flex flex-col min-h-screen pb-20 md:pb-6">
-        <div className="flex-1 p-4 md:p-8 max-w-7xl w-full mx-auto">
-          <Outlet />
+      <main className="flex-1 md:pl-[248px] flex flex-col min-h-screen pb-24 md:pb-8">
+        <div key={location.pathname} className="flex-1 px-4 py-5 sm:px-6 md:px-8 md:py-8 max-w-7xl w-full mx-auto animate-slide-up">
+          <Suspense fallback={<PageSkeleton />}>
+            <Outlet />
+          </Suspense>
         </div>
       </main>
 
       {/* =========================================================================
-          BARRA DE NAVEGACIÓN INFERIOR FIJA EN MÓVILES (OPERACIÓN TÁCTIL)
+          NAVEGACIÓN INFERIOR (MÓVIL)
           ========================================================================= */}
-      <div className="md:hidden fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-[#E2E8F0] shadow-lg">
-        <nav className="flex items-center justify-around px-2 py-2">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-50 bg-white/95 backdrop-blur-md border-t border-[#E2E8F0] pb-[env(safe-area-inset-bottom)]">
+        <div className="flex items-stretch justify-around px-1">
           {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
                 key={item.to}
                 to={item.to}
-                end={item.to === '/dashboard' || item.to === '/'}
+                end={item.to === '/dashboard'}
+                {...prefetchProps(item.to)}
                 className={({ isActive }) =>
-                  `flex flex-col items-center justify-center py-1.5 px-3 min-w-[56px] rounded-lg text-[11px] font-medium transition-colors ${
-                    isActive
-                      ? 'text-[#1E40AF] font-semibold'
-                      : 'text-[#64748B] hover:text-[#0F172A]'
+                  `relative flex-1 flex flex-col items-center justify-center pt-2.5 pb-2 text-[10px] font-medium ${
+                    isActive ? 'text-[#1E40AF]' : 'text-[#64748B]'
                   }`
                 }
               >
                 {({ isActive }) => (
                   <>
-                    <div className="relative">
-                      <Icon
-                        className={`w-5 h-5 ${
-                          isActive ? 'text-[#1E40AF]' : 'text-[#64748B]'
-                        }`}
-                      />
-                      {item.badge && (
-                        <span className="absolute -top-1 -right-2 w-2 h-2 rounded-full bg-[#0284C7]" />
-                      )}
-                    </div>
-                    <span className="mt-1 leading-tight">{item.label}</span>
+                    <span
+                      className={`absolute top-0 h-[3px] w-8 rounded-b-full bg-[#2563EB] transition-opacity ${
+                        isActive ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                    <Icon className="w-5 h-5" />
+                    <span className="mt-1 leading-tight">{item.short}</span>
                   </>
                 )}
               </NavLink>
             );
           })}
-          <button
-            onClick={handleLogout}
-            type="button"
-            className="flex flex-col items-center justify-center py-1.5 px-3 min-w-[56px] rounded-lg text-[11px] font-medium text-[#DC2626]"
-          >
-            <LogOut className="w-5 h-5" />
-            <span className="mt-1 leading-tight">Salir</span>
-          </button>
-        </nav>
-      </div>
+        </div>
+      </nav>
     </div>
   );
 };

@@ -1,9 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Boxes,
   PackageCheck,
-  CalendarCheck,
   AlertTriangle,
   Users,
   ArrowRight,
@@ -11,32 +10,38 @@ import {
   RefreshCw,
   Clock,
   ShieldCheck,
-  Building2,
   Truck,
-  ScanLine,
 } from 'lucide-react';
-import { getDashboardStats, getEscaneos } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
+import { PageSkeleton, StatusBadge } from '../components/ui';
 
 export const DashboardPage = () => {
-  const [stats, setStats] = useState(null);
-  const [recientes, setRecientes] = useState([]);
-  const [loading, setLoading] = useState(true);
+  // Datos en caché (aunque estén vencidos) se muestran al instante, sin skeleton
+  const [stats, setStats] = useState(() => getCached(QK.dashboardStats) ?? null);
+  const [recientes, setRecientes] = useState(() => (getCached(QK.escaneosRecientes) || []).slice(0, 5));
+  const [loading, setLoading] = useState(() => getCached(QK.dashboardStats) === undefined);
+  const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState(null);
 
-  const fetchData = async () => {
+  const fetchData = async ({ force = false } = {}) => {
     try {
-      setLoading(true);
+      if (force) setRefrescando(true);
       setError(null);
       const [statsData, escaneosData] = await Promise.all([
-        getDashboardStats(),
-        getEscaneos(),
+        queries.dashboardStats({ force }),
+        queries.escaneosRecientes({ force }),
       ]);
       setStats(statsData);
       setRecientes((escaneosData || []).slice(0, 5));
     } catch (err) {
-      setError(err.message || 'Error al cargar las métricas del almacén.');
+      // Con datos ya en pantalla, un fallo de revalidación no bloquea la vista
+      if (getCached(QK.dashboardStats) === undefined) {
+        setError(err.message || 'Error al cargar las métricas del almacén.');
+      }
     } finally {
       setLoading(false);
+      setRefrescando(false);
     }
   };
 
@@ -46,12 +51,7 @@ export const DashboardPage = () => {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[400px] space-y-3">
-        <div className="w-9 h-9 border-3 border-[#1E40AF] border-t-transparent rounded-full animate-spin" />
-        <p className="text-sm font-medium text-[#64748B]">
-          Cargando métricas de almacén...
-        </p>
-      </div>
+      <PageSkeleton />
     );
   }
 
@@ -60,7 +60,7 @@ export const DashboardPage = () => {
       <div className="p-6 rounded-2xl bg-red-50 border border-red-200 text-sm text-[#DC2626] flex items-center justify-between">
         <span>{error}</span>
         <button
-          onClick={fetchData}
+          onClick={() => { setLoading(stats === null); fetchData({ force: true }); }}
           className="px-3.5 py-1.5 bg-[#DC2626] text-white rounded-lg text-xs font-semibold cursor-pointer hover:bg-red-700 transition-colors"
         >
           Reintentar
@@ -78,13 +78,13 @@ export const DashboardPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado del Dashboard */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#1E40AF] uppercase tracking-wider mb-1">
             <ShieldCheck className="w-4 h-4 text-[#16A34A]" />
             Panel Ejecutivo • Distribución Mayorista
           </div>
-          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Control de Inventario y Operaciones
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -95,10 +95,10 @@ export const DashboardPage = () => {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={fetchData}
+            onClick={() => fetchData({ force: true })}
             className="min-h-[40px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-[#E2E8F0] rounded-xl text-xs font-semibold text-[#0F172A] flex items-center gap-2 transition-colors cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${refrescando ? 'animate-spin' : ''}`} />
             Actualizar
           </button>
 
@@ -117,7 +117,7 @@ export const DashboardPage = () => {
           ========================================================================= */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Total Paquetes en Almacén */}
-        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-2xs relative overflow-hidden">
+        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200 relative overflow-hidden">
           <div className="flex items-center justify-between text-[#64748B] mb-2">
             <span className="text-xs font-mono uppercase font-semibold">
               Total Paquetes
@@ -126,7 +126,7 @@ export const DashboardPage = () => {
               <Boxes className="w-4.5 h-4.5" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold font-mono text-[#0F172A] tracking-tight">
+          <div className="text-[30px] font-bold font-mono text-[#0F172A] tracking-tight">
             {(stats?.total_unidades_almacen || 0).toLocaleString()}
           </div>
           <p className="text-[11px] text-[#64748B] mt-1.5 flex items-center gap-1 font-mono">
@@ -135,16 +135,16 @@ export const DashboardPage = () => {
         </div>
 
         {/* KPI 2: Recepciones de Pallets Hoy */}
-        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-2xs relative overflow-hidden">
+        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200 relative overflow-hidden">
           <div className="flex items-center justify-between text-[#64748B] mb-2">
             <span className="text-xs font-mono uppercase font-semibold">
               Recepciones Hoy
             </span>
-            <div className="w-9 h-9 rounded-xl bg-cyan-50 text-[#0284C7] flex items-center justify-center">
+            <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#2563EB] flex items-center justify-center">
               <PackageCheck className="w-4.5 h-4.5" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold font-mono text-[#0284C7] tracking-tight">
+          <div className="text-[30px] font-bold font-mono text-[#2563EB] tracking-tight">
             {stats?.escaneos_confirmados_hoy || 0}
           </div>
           <p className="text-[11px] text-[#64748B] mt-1.5 flex items-center gap-1 font-mono">
@@ -153,7 +153,7 @@ export const DashboardPage = () => {
         </div>
 
         {/* KPI 3: Despachos Realizados Hoy */}
-        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-2xs relative overflow-hidden">
+        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200 relative overflow-hidden">
           <div className="flex items-center justify-between text-[#64748B] mb-2">
             <span className="text-xs font-mono uppercase font-semibold">
               Despachos Hoy
@@ -162,7 +162,7 @@ export const DashboardPage = () => {
               <Truck className="w-4.5 h-4.5" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold font-mono text-[#16A34A] tracking-tight">
+          <div className="text-[30px] font-bold font-mono text-[#16A34A] tracking-tight">
             {stats?.salidas_confirmadas_hoy || 0}
           </div>
           <p className="text-[11px] text-[#64748B] mt-1.5 flex items-center gap-1 font-mono">
@@ -171,7 +171,7 @@ export const DashboardPage = () => {
         </div>
 
         {/* KPI 4: Alertas de Stock Bajo (< 10 paq.) */}
-        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-2xs relative overflow-hidden">
+        <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card hover:shadow-card-hover hover:-translate-y-0.5 transition-all duration-200 relative overflow-hidden">
           <div className="flex items-center justify-between text-[#64748B] mb-2">
             <span className="text-xs font-mono uppercase font-semibold">
               Stock Bajo
@@ -180,7 +180,7 @@ export const DashboardPage = () => {
               <AlertTriangle className="w-4.5 h-4.5" />
             </div>
           </div>
-          <div className="text-3xl font-extrabold font-mono text-[#D97706] tracking-tight">
+          <div className="text-[30px] font-bold font-mono text-[#D97706] tracking-tight">
             {stats?.productos_bajo_stock?.length || 0}
           </div>
           <p className="text-[11px] text-[#64748B] mt-1.5 flex items-center gap-1 font-mono">
@@ -193,11 +193,11 @@ export const DashboardPage = () => {
           GRÁFICO DE BARRAS LIMPIO (STOCK AGRUPADO POR CATEGORÍA) Y STOCK CRÍTICO
           ========================================================================= */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div className="lg:col-span-7 bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-4">
+        <div className="lg:col-span-7 bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-card space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
             <div>
               <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-[#0284C7]" />
+                <TrendingUp className="w-4 h-4 text-[#2563EB]" />
                 Distribución de Stock por Categoría
               </h2>
               <p className="text-xs text-[#64748B]">
@@ -232,7 +232,7 @@ export const DashboardPage = () => {
                   {/* Barra de progreso CSS pura */}
                   <div className="h-3 w-full bg-slate-100 rounded-full overflow-hidden relative">
                     <div
-                      className="h-full bg-gradient-to-r from-[#1E40AF] to-[#0284C7] rounded-full transition-all duration-500"
+                      className="h-full bg-gradient-to-r from-[#1E40AF] to-[#2563EB] rounded-full transition-all duration-500"
                       style={{ width: `${Math.max(porcentaje, 4)}%` }}
                     />
                   </div>
@@ -243,7 +243,7 @@ export const DashboardPage = () => {
         </div>
 
         {/* Productos en Alerta de Stock Bajo */}
-        <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-4">
+        <div className="lg:col-span-5 bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-card space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
             <div>
               <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
@@ -301,7 +301,7 @@ export const DashboardPage = () => {
       {/* =========================================================================
           TABLA RESUMEN DE ÚLTIMOS ESCANEOS REALIZADOS
           ========================================================================= */}
-      <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-4">
+      <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-card space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
           <div>
             <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
@@ -328,7 +328,7 @@ export const DashboardPage = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#64748B] font-mono uppercase">
+              <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                 <tr>
                   <th className="py-3 px-3">ID</th>
                   <th className="py-3 px-3">Fecha</th>
@@ -345,7 +345,7 @@ export const DashboardPage = () => {
                   );
 
                   return (
-                    <tr key={esc.id} className="hover:bg-slate-50/60 transition-colors">
+                    <tr key={esc.id} className="hover:bg-blue-50/40">
                       <td className="py-3 px-3 font-mono font-bold text-[#0F172A]">
                         #{esc.id}
                       </td>
@@ -364,17 +364,7 @@ export const DashboardPage = () => {
                         {totalPacks} paquetes ({esc.detalles?.length || 0} ítems)
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <span
-                          className={`inline-block px-2.5 py-0.5 rounded-full font-mono font-semibold text-[11px] ${
-                            esc.estado === 'CONFIRMADO'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : esc.estado === 'PENDIENTE'
-                              ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                              : 'bg-rose-50 text-rose-700 border border-rose-200'
-                          }`}
-                        >
-                          {esc.estado}
-                        </span>
+                        <StatusBadge estado={esc.estado} />
                       </td>
                     </tr>
                   );

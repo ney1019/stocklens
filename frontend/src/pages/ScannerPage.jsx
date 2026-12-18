@@ -1,30 +1,29 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Camera,
   UploadCloud,
   CheckCircle2,
   XCircle,
-  Plus,
-  Minus,
   Trash2,
   AlertCircle,
   ArrowRight,
   Boxes,
   RotateCcw,
-  Eye,
   PackagePlus,
   Info,
   Layers,
   Maximize2,
 } from 'lucide-react';
-import {
+import api, {
   escanearImagen,
   confirmarEscaneo,
   cancelarEscaneo,
-  getProductos,
 } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
 import { useAuth } from '../context/AuthContext';
 import { optimizarImagenLocal } from '../utils/imageOptimizer';
+import { StatusBadge } from '../components/ui';
 
 export const ScannerPage = () => {
   const { user } = useAuth();
@@ -50,7 +49,7 @@ export const ScannerPage = () => {
   const [imagenLateralServidor, setImagenLateralServidor] = useState(null);
   const [vistaFotoActiva, setVistaFotoActiva] = useState('frontal'); // 'frontal' | 'lateral'
   const [itemsPropuesta, setItemsPropuesta] = useState([]);
-  const [catalogoProductos, setCatalogoProductos] = useState([]);
+  const [catalogoProductos, setCatalogoProductos] = useState(() => getCached(QK.productos) || []);
 
   // Modal manual
   const [mostrarModalManual, setMostrarModalManual] = useState(false);
@@ -76,7 +75,7 @@ export const ScannerPage = () => {
   useEffect(() => {
     const cargarCatalogo = async () => {
       try {
-        const prods = await getProductos();
+        const prods = await queries.productos();
         setCatalogoProductos(prods);
       } catch (err) {
         console.error('Error al cargar catálogo de productos:', err);
@@ -326,13 +325,13 @@ export const ScannerPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado Principal */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-xl border border-[#E2E8F0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
-          <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[#0284C7] uppercase tracking-wider mb-1">
+          <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[#2563EB] uppercase tracking-wider mb-1">
             <Layers className="w-4 h-4" />
             Control de Recepción Mayorista • Conteo en Paquetes
           </div>
-          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Análisis Volumétrico de Pallets
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -434,7 +433,7 @@ export const ScannerPage = () => {
           {/* Grid de 2 zonas lado a lado */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* ZONA 1: VISTA FRONTAL */}
-            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs p-5 flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-card p-5 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0] mb-4">
                   <div className="flex items-center gap-2">
@@ -445,7 +444,7 @@ export const ScannerPage = () => {
                       Vista Frontal
                     </h3>
                   </div>
-                  <span className="text-[11px] font-mono text-[#0284C7] bg-[#0284C7]/10 px-2 py-0.5 rounded font-semibold">
+                  <span className="text-[11px] font-mono text-[#2563EB] bg-[#2563EB]/10 px-2 py-0.5 rounded font-semibold">
                     Ancho × Alto
                   </span>
                 </div>
@@ -465,11 +464,11 @@ export const ScannerPage = () => {
                     onClick={() => fileFrontalRef.current?.click()}
                     className={`p-6 sm:p-8 rounded-xl border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer ${
                       isDraggingFrontal
-                        ? 'border-[#0284C7] bg-[#0284C7]/10'
-                        : 'border-[#0284C7]/40 bg-[#0284C7]/5 hover:bg-[#0284C7]/10'
+                        ? 'border-[#2563EB] bg-[#2563EB]/10'
+                        : 'border-[#2563EB]/40 bg-[#2563EB]/5 hover:bg-[#2563EB]/10'
                     }`}
                   >
-                    <div className="w-12 h-12 rounded-xl bg-white border border-[#E2E8F0] shadow-2xs flex items-center justify-center text-[#0284C7] mb-3">
+                    <div className="w-12 h-12 rounded-xl bg-white border border-[#E2E8F0] shadow-2xs flex items-center justify-center text-[#2563EB] mb-3">
                       <UploadCloud className="w-6 h-6" />
                     </div>
                     <div className="text-sm font-bold text-[#0F172A] mb-1">
@@ -496,7 +495,7 @@ export const ScannerPage = () => {
                         onClick={() => fileFrontalRef.current?.click()}
                         className="w-full py-2.5 px-3 rounded-lg bg-white hover:bg-slate-100 border border-[#E2E8F0] text-[#0F172A] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                       >
-                        <UploadCloud className="w-4 h-4 text-[#0284C7]" />
+                        <UploadCloud className="w-4 h-4 text-[#2563EB]" />
                         Subir Archivo
                       </button>
                     </div>
@@ -535,11 +534,11 @@ export const ScannerPage = () => {
             </div>
 
             {/* ZONA 2: VISTA LATERAL / COSTADO */}
-            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs p-5 flex flex-col justify-between">
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-card p-5 flex flex-col justify-between">
               <div>
                 <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0] mb-4">
                   <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-[#0284C7] text-white">
+                    <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-[#2563EB] text-white">
                       Paso 2
                     </span>
                     <h3 className="text-base font-bold text-[#0F172A]">
@@ -566,11 +565,11 @@ export const ScannerPage = () => {
                     onClick={() => fileLateralRef.current?.click()}
                     className={`p-6 sm:p-8 rounded-xl border-2 border-dashed transition-all flex flex-col items-center justify-center text-center cursor-pointer ${
                       isDraggingLateral
-                        ? 'border-[#0284C7] bg-[#0284C7]/10'
-                        : 'border-[#0284C7]/40 bg-[#0284C7]/5 hover:bg-[#0284C7]/10'
+                        ? 'border-[#2563EB] bg-[#2563EB]/10'
+                        : 'border-[#2563EB]/40 bg-[#2563EB]/5 hover:bg-[#2563EB]/10'
                     }`}
                   >
-                    <div className="w-12 h-12 rounded-xl bg-white border border-[#E2E8F0] shadow-2xs flex items-center justify-center text-[#0284C7] mb-3">
+                    <div className="w-12 h-12 rounded-xl bg-white border border-[#E2E8F0] shadow-2xs flex items-center justify-center text-[#2563EB] mb-3">
                       <UploadCloud className="w-6 h-6" />
                     </div>
                     <div className="text-sm font-bold text-[#0F172A] mb-1">
@@ -587,7 +586,7 @@ export const ScannerPage = () => {
                       <button
                         type="button"
                         onClick={() => cameraLateralRef.current?.click()}
-                        className="w-full py-2.5 px-3 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
+                        className="w-full py-2.5 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white font-semibold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                       >
                         <Camera className="w-4 h-4" />
                         Cámara Lateral
@@ -597,7 +596,7 @@ export const ScannerPage = () => {
                         onClick={() => fileLateralRef.current?.click()}
                         className="w-full py-2.5 px-3 rounded-lg bg-white hover:bg-slate-100 border border-[#E2E8F0] text-[#0F172A] font-semibold text-xs flex items-center justify-center gap-1.5 shadow-2xs cursor-pointer"
                       >
-                        <UploadCloud className="w-4 h-4 text-[#0284C7]" />
+                        <UploadCloud className="w-4 h-4 text-[#2563EB]" />
                         Subir Archivo
                       </button>
                     </div>
@@ -637,7 +636,7 @@ export const ScannerPage = () => {
           </div>
 
           {/* Barra de Acción Principal */}
-          <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card flex flex-col sm:flex-row items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div
                 className={`w-10 h-10 rounded-xl flex items-center justify-center ${
@@ -677,7 +676,7 @@ export const ScannerPage = () => {
                 </>
               ) : (
                 <>
-                  <Maximize2 className="w-5 h-5 text-[#0284C7]" />
+                  <Maximize2 className="w-5 h-5 text-[#2563EB]" />
                   <span>Iniciar Análisis Volumétrico</span>
                   <ArrowRight className="w-4 h-4 ml-1" />
                 </>
@@ -701,14 +700,12 @@ export const ScannerPage = () => {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
             {/* Columna Izquierda: Visor con Selector de Vista (Frontal / Lateral) */}
-            <div className="lg:col-span-5 bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-3 sticky top-4">
+            <div className="lg:col-span-5 bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card space-y-3 sticky top-4">
               <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-2">
                 <span className="text-xs font-mono font-bold text-[#64748B] uppercase">
                   Inspección #{escaneoId}
                 </span>
-                <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-[#D97706]/10 text-[#D97706]">
-                  PENDIENTE DE CONFIRMACIÓN
-                </span>
+                <StatusBadge estado="PENDIENTE" />
               </div>
 
               {/* Selector de Pestañas de Vista */}
@@ -729,7 +726,7 @@ export const ScannerPage = () => {
                   onClick={() => setVistaFotoActiva('lateral')}
                   className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
                     vistaFotoActiva === 'lateral'
-                      ? 'bg-[#0284C7] text-white shadow-2xs'
+                      ? 'bg-[#2563EB] text-white shadow-2xs'
                       : 'bg-slate-100 text-[#64748B] hover:bg-slate-200'
                   }`}
                 >
@@ -745,7 +742,7 @@ export const ScannerPage = () => {
                       previewFrontal ||
                       (imagenFrontalServidor?.startsWith('http')
                         ? imagenFrontalServidor
-                        : `http://127.0.0.1:8000${imagenFrontalServidor}`)
+                        : `${api.defaults.baseURL}${imagenFrontalServidor}`)
                     }
                     alt="Vista frontal del pallet"
                     className="max-h-[420px] w-auto object-contain"
@@ -756,7 +753,7 @@ export const ScannerPage = () => {
                       previewLateral ||
                       (imagenLateralServidor?.startsWith('http')
                         ? imagenLateralServidor
-                        : `http://127.0.0.1:8000${imagenLateralServidor}`)
+                        : `${api.defaults.baseURL}${imagenLateralServidor}`)
                     }
                     alt="Vista lateral del pallet"
                     className="max-h-[420px] w-auto object-contain"
@@ -765,7 +762,7 @@ export const ScannerPage = () => {
               </div>
 
               <div className="p-3 rounded-lg bg-slate-50 border border-[#E2E8F0] text-xs text-[#64748B] flex items-center gap-2 font-mono">
-                <Info className="w-4 h-4 text-[#0284C7] shrink-0" />
+                <Info className="w-4 h-4 text-[#2563EB] shrink-0" />
                 <span>
                   Verifique las dimensiones Ancho, Fondo y Alto de cada producto detectado a la derecha.
                 </span>
@@ -774,7 +771,7 @@ export const ScannerPage = () => {
 
             {/* Columna Derecha: Desglose Volumétrico Editable (100% Paquetes) */}
             <div className="lg:col-span-7 space-y-4">
-              <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs">
+              <div className="bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-card">
                 <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0] mb-4">
                   <div>
                     <h2 className="text-lg font-bold text-[#0F172A]">
@@ -788,7 +785,7 @@ export const ScannerPage = () => {
                   <button
                     type="button"
                     onClick={() => setMostrarModalManual(true)}
-                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#0284C7]/10 hover:bg-[#0284C7]/20 text-[#0284C7] font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer font-mono"
+                    className="min-h-[40px] px-3.5 py-2 rounded-lg bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] font-semibold text-xs transition-colors flex items-center gap-1.5 cursor-pointer font-mono"
                   >
                     <PackagePlus className="w-4 h-4" />
                     + Añadir producto
@@ -811,7 +808,7 @@ export const ScannerPage = () => {
                     {itemsPropuesta.map((item) => (
                       <div
                         key={item.producto_id}
-                        className="p-4 rounded-xl border border-[#E2E8F0] bg-slate-50/50 hover:bg-white hover:border-[#0284C7]/40 transition-all shadow-2xs space-y-3"
+                        className="p-4 rounded-xl border border-[#E2E8F0] bg-slate-50/50 hover:bg-white hover:border-[#2563EB]/40 transition-all shadow-2xs space-y-3"
                       >
                         <div className="flex items-start justify-between gap-3">
                           <div className="flex-1">
@@ -951,7 +948,7 @@ export const ScannerPage = () => {
                   <div className="mt-5 p-4 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row items-center justify-between gap-3">
                     <div>
                       <div className="text-xs font-mono text-slate-400">Total a ingresar al almacén:</div>
-                      <div className="text-lg font-bold font-mono text-[#0284C7]">
+                      <div className="text-lg font-bold font-mono text-[#2563EB]">
                         +{totalPaquetesValidacion} paquetes
                       </div>
                     </div>
@@ -1071,11 +1068,11 @@ export const ScannerPage = () => {
           MODAL PARA AÑADIR PRODUCTO MANUALMENTE
           ========================================================================= */}
       {mostrarModalManual && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-md w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
-                <PackagePlus className="w-5 h-5 text-[#0284C7]" />
+                <PackagePlus className="w-5 h-5 text-[#2563EB]" />
                 Añadir Producto Manualmente al Pallet
               </h3>
               <button
@@ -1095,7 +1092,7 @@ export const ScannerPage = () => {
                 <select
                   value={productoManualSeleccionado}
                   onChange={(e) => setProductoManualSeleccionado(e.target.value)}
-                  className="w-full p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-3 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm text-[#0F172A] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 >
                   <option value="">-- Seleccionar producto --</option>
                   {catalogoProductos.map((p) => (

@@ -21,14 +21,15 @@ except ImportError:
 
 from pypdf import PdfReader
 
-from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException, status
+from fastapi import FastAPI, Depends, UploadFile, File, Form, HTTPException, Query, status
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 import models
-from database import engine, get_db
+from database import engine, get_db, precalentar_pool
 from services.yolo_service import procesar_fotos_volumetricas
 
 # Cargar variables de entorno desde backend/.env
@@ -39,6 +40,9 @@ try:
     models.Base.metadata.create_all(bind=engine)
 except Exception:
     pass
+
+# Deja conexiones abiertas en el pool para que la primera petición no espere el handshake
+precalentar_pool(2)
 
 app = FastAPI(
     title="StockLens API",
@@ -379,7 +383,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
 @app.get("/api/usuarios", response_model=List[UsuarioResponse], summary="Listar todos los usuarios con su rol")
 def listar_usuarios(db: Session = Depends(get_db)):
-    usuarios = db.query(models.Usuario).all()
+    usuarios = db.query(models.Usuario).options(joinedload(models.Usuario.rol)).all()
     return [format_usuario(u) for u in usuarios]
 
 
@@ -544,7 +548,7 @@ def listar_categorias(db: Session = Depends(get_db)):
 
 @app.get("/api/productos", response_model=List[ProductoResponse], summary="Listar catálogo completo de productos")
 def listar_productos(db: Session = Depends(get_db)):
-    productos = db.query(models.Producto).all()
+    productos = db.query(models.Producto).options(joinedload(models.Producto.categoria)).all()
     return [format_producto(p) for p in productos]
 
 
@@ -1016,8 +1020,26 @@ def obtener_escaneo_por_id(escaneo_id: int, db: Session = Depends(get_db)):
 
 
 @app.get("/api/escaneos", summary="Historial de escaneos ordenados por fecha descendente")
-def listar_escaneos(db: Session = Depends(get_db)):
-    escaneos = db.query(models.Escaneo).order_by(models.Escaneo.fecha.desc()).all()
+def listar_escaneos(
+    limit: Optional[int] = Query(None, ge=1, le=1000, description="Máximo de escaneos a devolver (sin valor = todos)"),
+    offset: int = Query(0, ge=0, description="Escaneos a saltar (paginación)"),
+    db: Session = Depends(get_db),
+):
+    # Carga ansiosa: usuario por JOIN y detalles+producto en una sola consulta IN,
+    # en vez de 1-2 SELECT por cada escaneo (N+1) contra la BD remota.
+    consulta = (
+        db.query(models.Escaneo)
+        .options(
+            joinedload(models.Escaneo.usuario),
+            selectinload(models.Escaneo.detalles).joinedload(models.DetalleEscaneo.producto),
+        )
+        .order_by(models.Escaneo.fecha.desc(), models.Escaneo.id.desc())
+    )
+    if offset:
+        consulta = consulta.offset(offset)
+    if limit is not None:
+        consulta = consulta.limit(limit)
+    escaneos = consulta.all()
     resultado = []
 
     for e in escaneos:
@@ -1276,7 +1298,15 @@ def confirmar_salida(payload: ConfirmacionSalidaRequest, db: Session = Depends(g
 
 @app.get("/api/salidas", summary="Listar historial de salidas / despachos")
 def listar_salidas(db: Session = Depends(get_db)):
-    salidas = db.query(models.Salida).order_by(models.Salida.fecha.desc()).all()
+    salidas = (
+        db.query(models.Salida)
+        .options(
+            joinedload(models.Salida.usuario),
+            selectinload(models.Salida.detalles).joinedload(models.DetalleSalida.producto),
+        )
+        .order_by(models.Salida.fecha.desc())
+        .all()
+    )
     resultado = []
 
     for s in salidas:
@@ -1344,41 +1374,67 @@ def obtener_salida(id: int, db: Session = Depends(get_db)):
 
 @app.get("/api/dashboard/stats", summary="Métricas agregadas para el Dashboard (contabilizado en paquetes)")
 def obtener_dashboard_stats(db: Session = Depends(get_db)):
-    productos = db.query(models.Producto).all()
-    categorias = db.query(models.Categoria).all()
-
-    total_paquetes = sum((p.stock_actual or 0) for p in productos)
-
     hoy_inicio = datetime.combine(date.today(), time.min)
     hoy_fin = datetime.combine(date.today(), time.max)
-    escaneos_confirmados_hoy = db.query(models.Escaneo).filter(
-        models.Escaneo.estado == "CONFIRMADO",
-        models.Escaneo.fecha >= hoy_inicio,
-        models.Escaneo.fecha <= hoy_fin
-    ).count()
 
-    salidas_confirmadas_hoy = db.query(models.Salida).filter(
-        models.Salida.estado == "CONFIRMADO",
-        models.Salida.fecha >= hoy_inicio,
-        models.Salida.fecha <= hoy_fin
-    ).count()
-
-    productos_bajo_stock = [
-        format_producto(p) for p in productos if (p.stock_actual or 0) < 10
+    # 1) Stock por categoría con SUM/COUNT + GROUP BY (incluye categorías sin productos)
+    stock_col = func.coalesce(models.Producto.stock_actual, 0)
+    filas_categoria = (
+        db.query(
+            models.Categoria.id,
+            models.Categoria.nombre,
+            func.coalesce(func.sum(stock_col), 0),
+            func.count(models.Producto.id),
+        )
+        .outerjoin(models.Producto, models.Producto.categoria_id == models.Categoria.id)
+        .group_by(models.Categoria.id, models.Categoria.nombre)
+        .order_by(models.Categoria.id)
+        .all()
+    )
+    stock_por_categoria = [
+        {
+            "categoria_id": cat_id,
+            "categoria_nombre": cat_nombre,
+            "total_unidades": int(paquetes_cat),
+            "total_paquetes_equivalentes": int(paquetes_cat),
+            "total_productos": int(total_prod),
+        }
+        for cat_id, cat_nombre, paquetes_cat, total_prod in filas_categoria
     ]
-    productos_bajo_stock.sort(key=lambda x: x["stock_actual"])
 
-    stock_por_categoria = []
-    for c in categorias:
-        prods_cat = [p for p in productos if p.categoria_id == c.id]
-        paquetes_cat = sum((p.stock_actual or 0) for p in prods_cat)
-        stock_por_categoria.append({
-            "categoria_id": c.id,
-            "categoria_nombre": c.nombre,
-            "total_unidades": paquetes_cat,
-            "total_paquetes_equivalentes": paquetes_cat,
-            "total_productos": len(prods_cat)
-        })
+    # categoria_id es NOT NULL con FK, así que el total coincide con la suma por categoría
+    total_paquetes = sum(c["total_unidades"] for c in stock_por_categoria)
+
+    # 2) Ambos conteos del día en una sola consulta (subconsultas escalares)
+    conteo_escaneos = (
+        db.query(func.count(models.Escaneo.id))
+        .filter(
+            models.Escaneo.estado == "CONFIRMADO",
+            models.Escaneo.fecha >= hoy_inicio,
+            models.Escaneo.fecha <= hoy_fin,
+        )
+        .scalar_subquery()
+    )
+    conteo_salidas = (
+        db.query(func.count(models.Salida.id))
+        .filter(
+            models.Salida.estado == "CONFIRMADO",
+            models.Salida.fecha >= hoy_inicio,
+            models.Salida.fecha <= hoy_fin,
+        )
+        .scalar_subquery()
+    )
+    escaneos_confirmados_hoy, salidas_confirmadas_hoy = db.query(conteo_escaneos, conteo_salidas).one()
+
+    # 3) Solo los productos con stock bajo, filtrados y ordenados en SQL
+    productos_bajo_stock = [
+        format_producto(p)
+        for p in db.query(models.Producto)
+        .options(joinedload(models.Producto.categoria))
+        .filter(stock_col < 10)
+        .order_by(stock_col.asc())
+        .all()
+    ]
 
     return {
         "total_unidades_almacen": total_paquetes,

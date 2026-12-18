@@ -1,6 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Users,
   UserPlus,
   Shield,
   UserCheck,
@@ -15,19 +14,22 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
-  getUsuarios,
   createUsuario,
   updateUsuario,
   deleteUsuario,
   updateUsuarioRol,
 } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
 import { useAuth } from '../context/AuthContext';
+import { TableSkeleton } from '../components/ui';
 
 export const UsersPage = () => {
   const { user: currentUser } = useAuth();
 
-  const [usuarios, setUsuarios] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [usuarios, setUsuarios] = useState(() => getCached(QK.usuarios) || []);
+  const [loading, setLoading] = useState(() => getCached(QK.usuarios) === undefined);
+  const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState(null);
   const [exito, setExito] = useState(null);
 
@@ -53,16 +55,17 @@ export const UsersPage = () => {
   // Estado de actualización rápida de rol
   const [actualizandoId, setActualizandoId] = useState(null);
 
-  const cargarUsuarios = async () => {
+  const cargarUsuarios = async ({ force = false } = {}) => {
     try {
-      setLoading(true);
+      if (force) setRefrescando(true);
       setError(null);
-      const data = await getUsuarios();
+      const data = await queries.usuarios({ force });
       setUsuarios(data || []);
     } catch (err) {
       setError(err.message || 'Error al obtener la lista de usuarios.');
     } finally {
       setLoading(false);
+      setRefrescando(false);
     }
   };
 
@@ -197,13 +200,13 @@ export const UsersPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#1E40AF] uppercase tracking-wider mb-1">
             <Shield className="w-4 h-4 text-[#1E40AF]" />
             Control de Accesos • Solo Administrador
           </div>
-          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Gestión de Usuarios y Roles
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -214,10 +217,10 @@ export const UsersPage = () => {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={cargarUsuarios}
+            onClick={() => cargarUsuarios({ force: true })}
             className="min-h-[40px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-[#E2E8F0] rounded-xl text-xs font-semibold text-[#0F172A] flex items-center gap-2 transition-colors cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${refrescando ? 'animate-spin' : ''}`} />
             Refrescar
           </button>
 
@@ -251,21 +254,21 @@ export const UsersPage = () => {
 
       {/* Tarjetas de resumen de usuarios */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-2xs">
+        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card">
           <div className="text-xs font-mono text-[#64748B]">Total Cuentas</div>
           <div className="text-2xl font-bold font-mono text-[#0F172A] mt-1">
             {usuarios.length}
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-2xs">
+        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card">
           <div className="text-xs font-mono text-[#1E40AF]">Administradores</div>
           <div className="text-2xl font-bold font-mono text-[#1E40AF] mt-1">
             {totalAdmins}
           </div>
         </div>
 
-        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-2xs">
+        <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card">
           <div className="text-xs font-mono text-[#16A34A]">Almaceneros</div>
           <div className="text-2xl font-bold font-mono text-[#16A34A] mt-1">
             {totalAlmaceneros}
@@ -274,15 +277,13 @@ export const UsersPage = () => {
       </div>
 
       {/* Tabla de Usuarios */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-card overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center text-xs font-mono text-[#64748B]">
-            Cargando usuarios...
-          </div>
+          <TableSkeleton rows={6} cols={5} />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#64748B] font-mono uppercase tracking-wider">
+              <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                 <tr>
                   <th className="py-3.5 px-4">Usuario</th>
                   <th className="py-3.5 px-4">Correo Electrónico</th>
@@ -308,7 +309,7 @@ export const UsersPage = () => {
                               {u.nombre}
                             </div>
                             {u.id === currentUser?.id && (
-                              <span className="text-[10px] font-mono text-[#0284C7] font-semibold">
+                              <span className="text-[10px] font-mono text-[#2563EB] font-semibold">
                                 (Tu sesión actual)
                               </span>
                             )}
@@ -348,7 +349,7 @@ export const UsersPage = () => {
                           disabled={actualizandoId === u.id}
                           value={esAdmin ? 'Administrador' : 'Almacenero'}
                           onChange={(e) => handleCambiarRol(u, e.target.value)}
-                          className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-xs font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E40AF] cursor-pointer disabled:opacity-50"
+                          className="px-2.5 py-1.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-xs font-semibold text-[#0F172A] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB] cursor-pointer disabled:opacity-50"
                         >
                           <option value="Administrador">Administrador</option>
                           <option value="Almacenero">Almacenero</option>
@@ -393,8 +394,8 @@ export const UsersPage = () => {
           MODAL CREAR USUARIO
           ========================================================================= */}
       {modalCrearAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-md w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-[#1E40AF]" />
@@ -428,7 +429,7 @@ export const UsersPage = () => {
                     value={nuevoNombre}
                     onChange={(e) => setNuevoNombre(e.target.value)}
                     placeholder="Ej: Carlos Mendoza"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -445,7 +446,7 @@ export const UsersPage = () => {
                     value={nuevoEmail}
                     onChange={(e) => setNuevoEmail(e.target.value)}
                     placeholder="almacen@stocklens.com"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -462,7 +463,7 @@ export const UsersPage = () => {
                     value={nuevoPassword}
                     onChange={(e) => setNuevoPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -474,7 +475,7 @@ export const UsersPage = () => {
                 <select
                   value={nuevoRol}
                   onChange={(e) => setNuevoRol(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 >
                   <option value="Almacenero">Almacenero (Recepción, Salidas e Inventario)</option>
                   <option value="Administrador">Administrador (Control Total + Dashboard)</option>
@@ -506,11 +507,11 @@ export const UsersPage = () => {
           MODAL EDITAR USUARIO
           ========================================================================= */}
       {modalEditarAbierto && usuarioEditar && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-md w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-[#0284C7]" />
+                <Edit2 className="w-5 h-5 text-[#2563EB]" />
                 Editar Datos de Usuario
               </h3>
               <button
@@ -540,7 +541,7 @@ export const UsersPage = () => {
                     required
                     value={editNombre}
                     onChange={(e) => setEditNombre(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -556,7 +557,7 @@ export const UsersPage = () => {
                     required
                     value={editEmail}
                     onChange={(e) => setEditEmail(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -572,7 +573,7 @@ export const UsersPage = () => {
                     value={editPassword}
                     onChange={(e) => setEditPassword(e.target.value)}
                     placeholder="Dejar en blanco para mantener la actual"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -584,7 +585,7 @@ export const UsersPage = () => {
                 <select
                   value={editRol}
                   onChange={(e) => setEditRol(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 >
                   <option value="Almacenero">Almacenero</option>
                   <option value="Administrador">Administrador</option>
@@ -602,7 +603,7 @@ export const UsersPage = () => {
                 <button
                   type="submit"
                   disabled={guardandoEditar}
-                  className="flex-1 py-2.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   {guardandoEditar ? 'Guardando...' : 'Guardar Cambios'}
                 </button>

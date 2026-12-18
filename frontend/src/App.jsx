@@ -1,14 +1,16 @@
-import React from 'react';
+import { Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, ProtectedRoute, useAuth } from './context/AuthContext';
 import { Layout } from './components/Layout';
-import { LoginPage } from './pages/LoginPage';
-import { ScannerPage } from './pages/ScannerPage';
-import { SalidasPage } from './pages/SalidasPage';
-import { DashboardPage } from './pages/DashboardPage';
-import { InventoryPage } from './pages/InventoryPage';
-import { HistoryPage } from './pages/HistoryPage';
-import { UsersPage } from './pages/UsersPage';
+import {
+  LoginPage,
+  ScannerPage,
+  SalidasPage,
+  DashboardPage,
+  InventoryPage,
+  HistoryPage,
+  UsersPage,
+} from './routes/pageLoaders';
 
 /**
  * Redirige la raíz "/" según el rol del usuario autenticado:
@@ -29,7 +31,14 @@ function App() {
       <AuthProvider>
         <Routes>
           {/* Ruta Pública de Login */}
-          <Route path="/login" element={<LoginPage />} />
+          <Route
+            path="/login"
+            element={
+              <Suspense fallback={<div className="min-h-screen bg-[#F8FAFC]" />}>
+                <LoginPage />
+              </Suspense>
+            }
+          />
 
           {/* Rutas Privadas / Operativas dentro del Layout */}
           <Route

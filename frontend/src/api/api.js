@@ -1,9 +1,11 @@
 import axios from 'axios';
+import { invalidateCache } from './cache';
+import { QK } from './keys';
 
 const api = axios.create({
   
   baseURL: import.meta.env.VITE_API_URL || "http://127.0.0.1:8000",
-  timeout: 120000,
+  timeout: 30000,
 });
 
 // Interceptor para agregar headers o manejo global si se requiere
@@ -32,21 +34,25 @@ export const getUsuarios = async () => {
 
 export const createUsuario = async (userData) => {
   const { data } = await api.post('/api/usuarios', userData);
+  invalidateCache([QK.usuarios]);
   return data;
 };
 
 export const updateUsuario = async (id, userData) => {
   const { data } = await api.put(`/api/usuarios/${id}`, userData);
+  invalidateCache([QK.usuarios, QK.escaneos, QK.salidas]);
   return data;
 };
 
 export const updateUsuarioRol = async (id, rolData) => {
   const { data } = await api.patch(`/api/usuarios/${id}/rol`, rolData);
+  invalidateCache([QK.usuarios]);
   return data;
 };
 
 export const deleteUsuario = async (id) => {
   const { data } = await api.delete(`/api/usuarios/${id}`);
+  invalidateCache([QK.usuarios]);
   return data;
 };
 
@@ -66,16 +72,19 @@ export const getProductos = async () => {
 
 export const createProducto = async (productoData) => {
   const { data } = await api.post('/api/productos', productoData);
+  invalidateCache([QK.productos, QK.dashboardStats]);
   return data;
 };
 
 export const updateProducto = async (id, productoData) => {
   const { data } = await api.put(`/api/productos/${id}`, productoData);
+  invalidateCache([QK.productos, QK.dashboardStats]);
   return data;
 };
 
 export const deleteProducto = async (id) => {
   const { data } = await api.delete(`/api/productos/${id}`);
+  invalidateCache([QK.productos, QK.dashboardStats]);
   return data;
 };
 
@@ -89,16 +98,19 @@ export const escanearImagen = async (formData) => {
       'Content-Type': 'multipart/form-data',
     },
   });
+  invalidateCache([QK.escaneos, QK.dashboardStats]);
   return data;
 };
 
 export const confirmarEscaneo = async (escaneoId, items) => {
   const { data } = await api.post(`/api/escanear/${escaneoId}/confirmar`, { items });
+  invalidateCache([QK.escaneos, QK.productos, QK.dashboardStats]);
   return data;
 };
 
 export const cancelarEscaneo = async (escaneoId) => {
   const { data } = await api.post(`/api/escanear/${escaneoId}/cancelar`);
+  invalidateCache([QK.escaneos, QK.dashboardStats]);
   return data;
 };
 
@@ -117,6 +129,7 @@ export const procesarPdfSalida = async (formData) => {
 
 export const confirmarSalida = async (salidaData) => {
   const { data } = await api.post('/api/salidas/confirmar', salidaData);
+  invalidateCache([QK.salidas, QK.productos, QK.dashboardStats]);
   return data;
 };
 
@@ -129,8 +142,9 @@ export const getSalidas = async () => {
 // HISTORIAL Y DASHBOARD
 // ==============================================================================
 
-export const getEscaneos = async () => {
-  const { data } = await api.get('/api/escaneos');
+// params opcionales: { limit, offset } (sin params = historial completo)
+export const getEscaneos = async (params) => {
+  const { data } = await api.get('/api/escaneos', params ? { params } : undefined);
   return data;
 };
 

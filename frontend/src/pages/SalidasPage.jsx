@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   Truck,
   UploadCloud,
@@ -15,15 +15,15 @@ import {
   Boxes,
   Calendar,
   User,
-  Search,
 } from 'lucide-react';
 import {
   procesarPdfSalida,
   confirmarSalida,
-  getSalidas,
-  getProductos,
 } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
 import { useAuth } from '../context/AuthContext';
+import { TableSkeleton } from '../components/ui';
 
 export const SalidasPage = () => {
   const { user } = useAuth();
@@ -42,32 +42,33 @@ export const SalidasPage = () => {
   const [exitoConfirmacion, setExitoConfirmacion] = useState(null);
 
   // Modal para añadir producto manual al despacho
-  const [catalogoProductos, setCatalogoProductos] = useState([]);
+  const [catalogoProductos, setCatalogoProductos] = useState(() => getCached(QK.productos) || []);
   const [modalManualAbierto, setModalManualAbierto] = useState(false);
   const [productoManualId, setProductoManualId] = useState('');
   const [cantidadManual, setCantidadManual] = useState(1);
 
   // Historial de salidas
-  const [historialSalidas, setHistorialSalidas] = useState([]);
-  const [cargandoHistorial, setCargandoHistorial] = useState(true);
+  const [historialSalidas, setHistorialSalidas] = useState(() => getCached(QK.salidas) || []);
+  const [cargandoHistorial, setCargandoHistorial] = useState(() => getCached(QK.salidas) === undefined);
+  const [refrescando, setRefrescando] = useState(false);
 
   const fileInputRef = useRef(null);
 
   // Cargar historial y catálogo de productos
-  const cargarDatos = async () => {
-    try {
-      setCargandoHistorial(true);
-      const [salidasData, prodsData] = await Promise.all([
-        getSalidas(),
-        getProductos(),
-      ]);
-      setHistorialSalidas(salidasData || []);
-      setCatalogoProductos(prodsData || []);
-    } catch (err) {
-      console.error('Error al cargar datos de salidas:', err);
-    } finally {
-      setCargandoHistorial(false);
-    }
+  // Muestra la caché al instante y revalida en segundo plano. allSettled: si una
+  // lectura falla, la otra igual se muestra.
+  const cargarDatos = async ({ force = false } = {}) => {
+    if (force) setRefrescando(true);
+    const [salidasRes, prodsRes] = await Promise.allSettled([
+      queries.salidas({ force }),
+      queries.productos({ force }),
+    ]);
+    if (salidasRes.status === 'fulfilled') setHistorialSalidas(salidasRes.value || []);
+    else console.error('Error al cargar historial de salidas:', salidasRes.reason);
+    if (prodsRes.status === 'fulfilled') setCatalogoProductos(prodsRes.value || []);
+    else console.error('Error al cargar catálogo de productos:', prodsRes.reason);
+    setCargandoHistorial(false);
+    setRefrescando(false);
   };
 
   useEffect(() => {
@@ -259,13 +260,13 @@ export const SalidasPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#1E40AF] uppercase tracking-wider mb-1">
-            <Truck className="w-4 h-4 text-[#0284C7]" />
+            <Truck className="w-4 h-4 text-[#2563EB]" />
             Módulo de Despachos • Distribución Mayorista
           </div>
-          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Salidas y Despachos Guia de despacho 
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -275,10 +276,10 @@ export const SalidasPage = () => {
 
         <button
           type="button"
-          onClick={cargarDatos}
+          onClick={() => cargarDatos({ force: true })}
           className="min-h-[40px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-[#E2E8F0] rounded-xl text-xs font-semibold text-[#0F172A] flex items-center gap-2 transition-colors cursor-pointer self-start sm:self-center"
         >
-          <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
+          <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${refrescando ? 'animate-spin' : ''}`} />
           Refrescar Historial
         </button>
       </div>
@@ -293,7 +294,7 @@ export const SalidasPage = () => {
 
       {/* SECCIÓN 1: CARGA Y PROCESAMIENTO DE PDF */}
       {!despachoActivo && (
-        <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-4">
+        <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-card space-y-4">
           <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
             <FileText className="w-5 h-5 text-[#1E40AF]" />
             Cargar Comprobante de Venta (Guia de despacho) en PDF
@@ -408,7 +409,7 @@ export const SalidasPage = () => {
 
       {/* SECCIÓN 2: REVISIÓN Y CONFIRMACIÓN DE DESPACHO */}
       {despachoActivo && (
-        <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-5">
+        <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-card space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-[#E2E8F0] gap-3">
             <div>
               <div className="flex items-center gap-2 mb-1">
@@ -428,7 +429,7 @@ export const SalidasPage = () => {
               <button
                 type="button"
                 onClick={() => setModalManualAbierto(true)}
-                className="px-3 py-2 rounded-lg bg-[#0284C7]/10 hover:bg-[#0284C7]/20 text-[#0284C7] font-semibold text-xs font-mono flex items-center gap-1.5 cursor-pointer"
+                className="px-3 py-2 rounded-lg bg-[#2563EB]/10 hover:bg-[#2563EB]/20 text-[#2563EB] font-semibold text-xs font-mono flex items-center gap-1.5 cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 + Añadir Producto
@@ -462,7 +463,7 @@ export const SalidasPage = () => {
                 onChange={(e) =>
                   setDespachoActivo({ ...despachoActivo, numero_documento: e.target.value })
                 }
-                className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-sm font-bold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-white font-mono text-sm font-bold text-[#0F172A] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
               />
             </div>
 
@@ -475,7 +476,7 @@ export const SalidasPage = () => {
                 onChange={(e) =>
                   setDespachoActivo({ ...despachoActivo, tipo_documento: e.target.value })
                 }
-                className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-white text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-white text-sm font-semibold text-[#0F172A] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
               >
                 <option value="GUIA">GUÍA DE REMISIÓN</option>
               </select>
@@ -485,7 +486,7 @@ export const SalidasPage = () => {
           {/* Tabla de Productos a Despachar */}
           <div className="rounded-xl border border-[#E2E8F0] overflow-hidden">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#64748B] font-mono uppercase tracking-wider">
+              <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                 <tr>
                   <th className="py-3 px-4">Producto</th>
                   <th className="py-3 px-4 text-center">Stock Actual</th>
@@ -588,7 +589,7 @@ export const SalidasPage = () => {
           <div className="p-4 rounded-xl bg-slate-900 text-white flex flex-col sm:flex-row items-center justify-between gap-4">
             <div>
               <div className="text-xs font-mono text-slate-400">Total paquetes a despachar:</div>
-              <div className="text-xl font-bold font-mono text-[#0284C7]">
+              <div className="text-xl font-bold font-mono text-[#2563EB]">
                 -{totalPaquetesADespachar} paquetes
               </div>
             </div>
@@ -630,11 +631,11 @@ export const SalidasPage = () => {
       )}
 
       {/* SECCIÓN 3: HISTORIAL RECIENTE DE SALIDAS */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs p-6 space-y-4">
+      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-card p-6 space-y-4">
         <div className="flex items-center justify-between pb-3 border-b border-[#E2E8F0]">
           <div>
             <h2 className="text-base font-bold text-[#0F172A] flex items-center gap-2">
-              <Truck className="w-5 h-5 text-[#0284C7]" />
+              <Truck className="w-5 h-5 text-[#2563EB]" />
               Historial Reciente de Salidas y Despachos
             </h2>
             <p className="text-xs text-[#64748B]">
@@ -647,9 +648,7 @@ export const SalidasPage = () => {
         </div>
 
         {cargandoHistorial ? (
-          <div className="p-8 text-center text-xs font-mono text-[#64748B]">
-            Cargando historial de salidas...
-          </div>
+          <TableSkeleton rows={5} cols={6} />
         ) : historialSalidas.length === 0 ? (
           <div className="py-12 text-center text-[#64748B] space-y-2">
             <Boxes className="w-10 h-10 mx-auto text-slate-300" />
@@ -663,7 +662,7 @@ export const SalidasPage = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#64748B] font-mono uppercase tracking-wider">
+              <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                 <tr>
                   <th className="py-3 px-4">Fecha / Hora</th>
                   <th className="py-3 px-4">Documento</th>
@@ -714,7 +713,7 @@ export const SalidasPage = () => {
                               • <strong>{det.cantidad_paquetes} paq.</strong> de {det.producto_nombre}
                             </div>
                           ))}
-                          <div className="text-[11px] font-mono font-bold text-[#0284C7] pt-0.5">
+                          <div className="text-[11px] font-mono font-bold text-[#2563EB] pt-0.5">
                             Total: {totalPacks} paquetes
                           </div>
                         </div>
@@ -736,11 +735,11 @@ export const SalidasPage = () => {
 
       {/* MODAL PARA AÑADIR PRODUCTO MANUAL */}
       {modalManualAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-md w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
-                <PackageMinus className="w-5 h-5 text-[#0284C7]" />
+                <PackageMinus className="w-5 h-5 text-[#2563EB]" />
                 Añadir Producto al Despacho
               </h3>
               <button
@@ -760,7 +759,7 @@ export const SalidasPage = () => {
                 <select
                   value={productoManualId}
                   onChange={(e) => setProductoManualId(e.target.value)}
-                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs font-semibold text-[#0F172A] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 >
                   <option value="">-- Seleccionar producto --</option>
                   {catalogoProductos.map((p) => (

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   Boxes,
   Search,
@@ -8,27 +8,27 @@ import {
   CheckCircle2,
   XCircle,
   RefreshCw,
-  Tag,
-  Layers,
   AlertCircle,
 } from 'lucide-react';
 import {
-  getProductos,
-  getCategorias,
   createProducto,
   updateProducto,
   deleteProducto,
 } from '../api/api';
+import { queries, QK } from '../api/queries';
+import { getCached } from '../api/cache';
 import { useAuth } from '../context/AuthContext';
+import { TableSkeleton } from '../components/ui';
 
 export const InventoryPage = () => {
   const { isAdmin } = useAuth();
 
-  const [productos, setProductos] = useState([]);
-  const [categorias, setCategorias] = useState([]);
+  const [productos, setProductos] = useState(() => getCached(QK.productos) || []);
+  const [categorias, setCategorias] = useState(() => getCached(QK.categorias) || []);
   const [categoriaActiva, setCategoriaActiva] = useState('TODOS');
   const [busqueda, setBusqueda] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => getCached(QK.productos) === undefined);
+  const [refrescando, setRefrescando] = useState(false);
   const [error, setError] = useState(null);
   const [exito, setExito] = useState(null);
 
@@ -50,13 +50,14 @@ export const InventoryPage = () => {
   const [guardando, setGuardando] = useState(false);
   const [errorModal, setErrorModal] = useState(null);
 
-  const cargarDatos = async () => {
+  // Muestra la caché al instante y revalida en segundo plano (sin skeleton si hay datos)
+  const cargarDatos = async ({ force = false } = {}) => {
     try {
-      setLoading(true);
+      if (force) setRefrescando(true);
       setError(null);
       const [prodsData, catsData] = await Promise.all([
-        getProductos(),
-        getCategorias(),
+        queries.productos({ force }),
+        queries.categorias({ force }),
       ]);
       setProductos(prodsData || []);
       setCategorias(catsData || []);
@@ -64,6 +65,7 @@ export const InventoryPage = () => {
       setError(err.message || 'Error al cargar el inventario.');
     } finally {
       setLoading(false);
+      setRefrescando(false);
     }
   };
 
@@ -189,13 +191,13 @@ export const InventoryPage = () => {
   return (
     <div className="space-y-6">
       {/* Encabezado */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-5 rounded-2xl border border-[#E2E8F0] shadow-xs">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 pb-6 border-b border-[#E2E8F0]">
         <div>
           <div className="flex items-center gap-2 text-xs font-mono font-bold text-[#1E40AF] uppercase tracking-wider mb-1">
-            <Boxes className="w-4 h-4 text-[#0284C7]" />
+            <Boxes className="w-4 h-4 text-[#2563EB]" />
             Catálogo Mayorista • Conteo Exclusivo en Paquetes
           </div>
-          <h1 className="text-2xl font-bold text-[#0F172A] tracking-tight">
+          <h1 className="text-2xl sm:text-[28px] font-bold text-[#0F172A] tracking-tight leading-tight">
             Gestión de Inventario y Productos
           </h1>
           <p className="text-xs text-[#64748B] mt-0.5">
@@ -206,10 +208,10 @@ export const InventoryPage = () => {
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={cargarDatos}
+            onClick={() => cargarDatos({ force: true })}
             className="min-h-[40px] px-3.5 py-2 bg-slate-50 hover:bg-slate-100 border border-[#E2E8F0] rounded-xl text-xs font-semibold text-[#0F172A] flex items-center gap-2 transition-colors cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5 text-[#0284C7]" />
+            <RefreshCw className={`w-3.5 h-3.5 text-[#2563EB] ${refrescando ? 'animate-spin' : ''}`} />
             Refrescar
           </button>
 
@@ -241,7 +243,7 @@ export const InventoryPage = () => {
       )}
 
       {/* Barra de Búsqueda y Pestañas de Categoría */}
-      <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-xs space-y-4">
+      <div className="bg-white p-4 rounded-2xl border border-[#E2E8F0] shadow-card space-y-4">
         <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
           {/* Buscador */}
           <div className="relative w-full md:w-96">
@@ -251,7 +253,7 @@ export const InventoryPage = () => {
               value={busqueda}
               onChange={(e) => setBusqueda(e.target.value)}
               placeholder="Buscar por nombre, SKU o etiqueta..."
-              className="w-full pl-10 pr-4 py-2.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs text-[#0F172A] placeholder-[#64748B] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+              className="w-full pl-10 pr-4 py-2.5 bg-[#F8FAFC] border border-[#E2E8F0] rounded-xl text-xs text-[#0F172A] placeholder-[#64748B] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
             />
           </div>
 
@@ -291,11 +293,9 @@ export const InventoryPage = () => {
       </div>
 
       {/* Tabla de Productos (100% en Paquetes) */}
-      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-xs overflow-hidden">
+      <div className="bg-white rounded-2xl border border-[#E2E8F0] shadow-card overflow-hidden">
         {loading ? (
-          <div className="p-12 text-center text-xs font-mono text-[#64748B]">
-            Cargando inventario...
-          </div>
+          <TableSkeleton rows={7} cols={6} />
         ) : productosFiltrados.length === 0 ? (
           <div className="p-12 text-center text-sm text-[#64748B]">
             No se encontraron productos coincidentes con los filtros seleccionados.
@@ -303,7 +303,7 @@ export const InventoryPage = () => {
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-[#E2E8F0] text-[#64748B] font-mono uppercase tracking-wider">
+              <thead className="bg-slate-50/80 border-b border-[#E2E8F0] text-[#64748B] uppercase">
                 <tr>
                   <th className="py-3.5 px-4">SKU / Producto</th>
                   <th className="py-3.5 px-4">Categoría</th>
@@ -344,7 +344,7 @@ export const InventoryPage = () => {
                       </td>
 
                       <td className="py-3.5 px-4">
-                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#0284C7]/10 text-[#0284C7] font-mono text-[11px] font-bold">
+                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#2563EB]/10 text-[#2563EB] font-mono text-[11px] font-bold">
                           <span>{prod.etiqueta_yolo || 'estándar'}</span>
                         </div>
                       </td>
@@ -399,8 +399,8 @@ export const InventoryPage = () => {
           MODAL CREAR PRODUCTO (ADMIN)
           ========================================================================= */}
       {modalCrearAbierto && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-lg w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
                 <Plus className="w-5 h-5 text-[#1E40AF]" />
@@ -434,7 +434,7 @@ export const InventoryPage = () => {
                     setFormData({ ...formData, nombre: e.target.value })
                   }
                   placeholder="Ej: Inca Kola 500 ml"
-                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 />
               </div>
 
@@ -448,7 +448,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, categoria_id: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   >
                     {categorias.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -469,7 +469,7 @@ export const InventoryPage = () => {
                       setFormData({ ...formData, sku: e.target.value })
                     }
                     placeholder="Ej: IK-500"
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -487,7 +487,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, stock_actual: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
 
@@ -503,7 +503,7 @@ export const InventoryPage = () => {
                       setFormData({ ...formData, etiqueta_yolo: e.target.value })
                     }
                     placeholder="Ej: inca_kola o bottle"
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -533,11 +533,11 @@ export const InventoryPage = () => {
           MODAL EDITAR / AJUSTAR STOCK (ADMIN / ALMACENERO)
           ========================================================================= */}
       {modalEditarAbierto && productoSeleccionado && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-[#E2E8F0] space-y-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-sm animate-fade-in flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl animate-scale-in max-w-lg w-full p-6 shadow-pop border border-[#E2E8F0] space-y-4">
             <div className="flex items-center justify-between border-b border-[#E2E8F0] pb-3">
               <h3 className="font-bold text-base text-[#0F172A] flex items-center gap-2">
-                <Edit2 className="w-5 h-5 text-[#0284C7]" />
+                <Edit2 className="w-5 h-5 text-[#2563EB]" />
                 Editar Producto / Ajustar Stock
               </h3>
               <button
@@ -567,7 +567,7 @@ export const InventoryPage = () => {
                   onChange={(e) =>
                     setFormData({ ...formData, nombre: e.target.value })
                   }
-                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                  className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-sm focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                 />
               </div>
 
@@ -581,7 +581,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, categoria_id: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   >
                     {categorias.map((c) => (
                       <option key={c.id} value={c.id}>
@@ -601,7 +601,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, sku: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -619,7 +619,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, stock_actual: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm font-bold text-[#1E40AF] focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-sm font-bold text-[#1E40AF] focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
 
@@ -634,7 +634,7 @@ export const InventoryPage = () => {
                     onChange={(e) =>
                       setFormData({ ...formData, etiqueta_yolo: e.target.value })
                     }
-                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-2 focus:ring-[#1E40AF]"
+                    className="w-full p-2.5 rounded-lg border border-[#E2E8F0] bg-[#F8FAFC] font-mono text-xs focus:outline-none focus:ring-4 focus:ring-[#2563EB]/15 focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -650,7 +650,7 @@ export const InventoryPage = () => {
                 <button
                   type="submit"
                   disabled={guardando}
-                  className="flex-1 py-2.5 rounded-lg bg-[#0284C7] hover:bg-[#0369A1] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                  className="flex-1 py-2.5 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
                 >
                   {guardando ? 'Actualizando...' : 'Guardar Cambios'}
                 </button>

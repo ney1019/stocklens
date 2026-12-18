@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
+import { clearCache } from '../api/cache';
 
 const AuthContext = createContext(null);
 
@@ -23,6 +24,7 @@ export const AuthProvider = ({ children }) => {
   const logoutUser = () => {
     setUser(null);
     localStorage.removeItem('stocklens_user');
+    clearCache(); // Ningún dato de la sesión anterior queda en memoria
   };
 
   // Helpers de validación estricta de roles
