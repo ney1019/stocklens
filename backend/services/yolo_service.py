@@ -86,7 +86,7 @@ def detectar_cajas_por_clase(image_input: Union[str, bytes, Image.Image]) -> Dic
     imagen = _cargar_imagen(image_input, max_dim=640)
     model = get_model()
 
-    resultados = model.predict(source=imagen, imgsz=640, conf=0.35, verbose=False)
+    resultados = model.predict(source=imagen, imgsz=640, conf=0.35, iou=0.5, agnostic_nms=True, verbose=False)
     nombres = resultados[0].names if resultados else model.names
     cajas = _extraer_info_cajas(resultados, nombres)
 
@@ -103,16 +103,16 @@ def estimar_filas_columnas(cajas: List[dict]) -> Tuple[int, int]:
         return 0, 0
 
     if len(cajas) == 1:
-        c = cajas[0]
-        w = float(c["width"])
-        h = float(c["height"])
-        unit_w = max(1.0, h * 0.35)
-        cols = max(1, min(15, round(w / unit_w)))
-        filas = max(2, min(10, round(h / max(1.0, w * 1.2)))) if h >= 2.2 * w else 1
-        return filas, cols
+        return 1, 1
 
-    avg_h = sum(float(c["height"]) for c in cajas) / len(cajas)
-    avg_w = sum(float(c["width"]) for c in cajas) / len(cajas)
+    def _mediana(valores: List[float]) -> float:
+        v = sorted(valores)
+        n = len(v)
+        return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2.0
+
+    # Mediana en vez de promedio: una caja fusionada/gigante no distorsiona la referencia.
+    avg_h = _mediana([float(c["height"]) for c in cajas])
+    avg_w = _mediana([float(c["width"]) for c in cajas])
 
     cajas_ordenadas = sorted(cajas, key=lambda c: float(c["y_center"]))
     filas: List[List[dict]] = []
@@ -133,7 +133,9 @@ def estimar_filas_columnas(cajas: List[dict]) -> Tuple[int, int]:
             filas.append([c])
 
     num_filas = max(1, len(filas))
-    unit_w_ref = max(1.0, avg_h * 0.35)
+    # Referencia de ancho = ancho típico de un paquete detectado (no 0.35 × alto,
+    # que asumía botellas sueltas y triplicaba cada paquete de proporción normal).
+    unit_w_ref = max(1.0, avg_w)
     max_cols_en_fila = 1
 
     for fila in filas:
@@ -158,18 +160,24 @@ def estimar_filas_columnas(cajas: List[dict]) -> Tuple[int, int]:
 
 def estimar_dimensiones_volumetricas(
     cajas_frontal: Optional[List[dict]],
-    cajas_lateral: Optional[List[dict]]
+    cajas_lateral: Optional[List[dict]],
+    lateral_propio: bool = True
 ) -> dict:
-    """Calcula ancho, fondo, alto y cantidad_detectada."""
+    """Calcula ancho, fondo, alto y cantidad_detectada.
+
+    lateral_propio=False indica que las cajas laterales son de otras clases (fallback):
+    solo se usan para estimar el fondo, no la altura.
+    """
     filas_f, cols_f = estimar_filas_columnas(cajas_frontal) if cajas_frontal else (0, 0)
     filas_l, cols_l = estimar_filas_columnas(cajas_lateral) if cajas_lateral else (0, 0)
 
     if not cajas_frontal and not cajas_lateral:
         return {"ancho": 1, "fondo": 1, "alto": 1, "cantidad_detectada": 1}
 
-    alto = max(filas_f, filas_l, 1)
-    ancho = max(cols_f, 1) if cols_f > 0 else max(cols_l, 1)
-    fondo = max(cols_l, 1) if cols_l > 0 else 1
+    alto = max(filas_f, filas_l if lateral_propio else 0, 1)
+    # Sin foto frontal no hay ancho medible: antes se usaba cols_l para ancho Y fondo (cuadrado).
+    ancho = max(cols_f, 1)
+    fondo = max(cols_l, 1)
 
     return {
         "ancho": ancho,
@@ -191,6 +199,8 @@ def procesar_fotos_volumetricas(
         source=img_frontal,
         imgsz=640,
         conf=0.35,
+        iou=0.5,
+        agnostic_nms=True,
         verbose=False
     )
     nombres_frontal = res_frontal[0].names if res_frontal else model.names
@@ -204,6 +214,8 @@ def procesar_fotos_volumetricas(
             source=img_lateral,
             imgsz=640,
             conf=0.35,
+            iou=0.5,
+            agnostic_nms=True,
             verbose=False
         )
         nombres_lateral = res_lateral[0].names if res_lateral else model.names
@@ -223,20 +235,22 @@ def procesar_fotos_volumetricas(
         gc.collect()
         return {}
 
-    todas_cajas_f = [b for b_list in cajas_frontal_por_clase.values() for b in b_list]
     todas_cajas_l = [b for b_list in cajas_lateral_por_clase.values() for b in b_list]
 
     resultados_volumetricos: Dict[str, dict] = {}
     for etiqueta in todas_las_clases:
         cajas_f = cajas_frontal_por_clase.get(etiqueta, [])
         cajas_l = cajas_lateral_por_clase.get(etiqueta, [])
+        lateral_propio = True
 
-        if not cajas_l and todas_cajas_l:
+        # Si la clase no aparece en la lateral, se toma el fondo de toda la lateral
+        # (misma estiba vista de costado). Nunca se toman prestadas cajas frontales de
+        # otras clases: eso inflaba el conteo de clases vistas solo en la lateral.
+        if cajas_f and not cajas_l and todas_cajas_l:
             cajas_l = todas_cajas_l
-        if not cajas_f and todas_cajas_f:
-            cajas_f = todas_cajas_f
+            lateral_propio = False
 
-        dims = estimar_dimensiones_volumetricas(cajas_f, cajas_l)
+        dims = estimar_dimensiones_volumetricas(cajas_f, cajas_l, lateral_propio)
         dims["total_boxes_frontal"] = len(cajas_f)
         dims["total_boxes_lateral"] = len(cajas_l)
         resultados_volumetricos[etiqueta] = dims
